@@ -186,7 +186,8 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
     try {
       final file = await QrDownloadService.instance.downloadQrPng(skuCode);
       if (!mounted) return;
-      AppSnackbar.success(context, 'QR PNG saved: ${file.path}');
+      if (file == null) return; // User cancelled Save As dialog.
+      AppSnackbar.success(context, 'QR PNG saved at: ${file.path}');
     } catch (e) {
       if (!mounted) return;
       AppSnackbar.error(context, 'Could not save QR PNG: $e');
@@ -197,7 +198,8 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
     try {
       final file = await QrDownloadService.instance.downloadQrPdf(skuCode);
       if (!mounted) return;
-      AppSnackbar.success(context, 'QR PDF label saved: ${file.path}');
+      if (file == null) return; // User cancelled Save As dialog.
+      AppSnackbar.success(context, 'QR PDF label saved at: ${file.path}');
     } catch (e) {
       if (!mounted) return;
       AppSnackbar.error(context, 'Could not save QR PDF: $e');

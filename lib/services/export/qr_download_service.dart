@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -12,14 +13,16 @@ import '../../core/utils/date_utils.dart';
 import '../branding/app_branding_service.dart';
 
 /// Cross-platform pure-Dart/Flutter service to download SKU QR codes as:
-/// - High-resolution PNG image (`512×512`)
+/// - High-resolution PNG image (`512×568`)
 /// - Printable PDF sticker label (`.pdf`)
-/// Works on Windows, macOS, Android, and iOS with zero native crash risk.
+///
+/// Opens a **native Save As dialog** on macOS & Windows so the user can choose
+/// ANY custom location (Desktop, Downloads, or any custom folder) directly!
 class QrDownloadService {
   QrDownloadService._();
   static final QrDownloadService instance = QrDownloadService._();
 
-  Future<Directory> _qrExportDir() async {
+  Future<Directory> _qrFallbackDir() async {
     final base = await getApplicationDocumentsDirectory();
     final dir = Directory(p.join(base.path, 'EmbroideryPro_Exports', 'QR_Codes'));
     if (!await dir.exists()) {
@@ -32,13 +35,46 @@ class QrDownloadService {
     return skuCode.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9_-]'), '_');
   }
 
-  /// Generates & saves a crisp high-resolution QR Code PNG (`512×512`) on a pure
-  /// white background with quiet zone so any scanner reads it effortlessly.
-  Future<File> downloadQrPng(String skuCode) async {
+  /// Opens a native Save As dialog on desktop. Returns `null` if user cancelled.
+  Future<File?> _pickSaveFile({
+    required String suggestedName,
+    required String extension,
+    required String typeLabel,
+  }) async {
+    if (Platform.isMacOS || Platform.isWindows) {
+      final location = await getSaveLocation(
+        suggestedName: suggestedName,
+        acceptedTypeGroups: [
+          XTypeGroup(label: typeLabel, extensions: [extension]),
+        ],
+      );
+      if (location == null) return null; // User cancelled cleanly.
+      var path = location.path;
+      if (!path.toLowerCase().endsWith('.$extension')) {
+        path = '$path.$extension';
+      }
+      return File(path);
+    }
+
+    final dir = await _qrFallbackDir();
+    return File(p.join(dir.path, suggestedName));
+  }
+
+  /// Generates & saves a crisp high-resolution QR Code PNG (`512×568`) to the
+  /// user-selected custom location. Returns `null` if cancelled.
+  Future<File?> downloadQrPng(String skuCode) async {
     final code = skuCode.trim().toUpperCase();
     if (code.isEmpty) {
       throw ArgumentError('SKU code cannot be empty.');
     }
+
+    final ts = AppDateUtils.toFileTimestamp(DateTime.now());
+    final target = await _pickSaveFile(
+      suggestedName: 'QR_${_safeFileSku(code)}_$ts.png',
+      extension: 'png',
+      typeLabel: 'PNG Image',
+    );
+    if (target == null) return null;
 
     const double size = 512;
     const double pad = 40;
@@ -48,13 +84,11 @@ class QrDownloadService {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
 
-    // Pure white sticker background
     canvas.drawRect(
       const Rect.fromLTWH(0, 0, size, totalH),
       Paint()..color = Colors.white,
     );
 
-    // Draw crisp QR matrix
     final painter = QrPainter(
       data: code,
       version: QrVersions.auto,
@@ -72,7 +106,6 @@ class QrDownloadService {
     painter.paint(canvas, const Size(size - pad * 2, size - pad * 2));
     canvas.restore();
 
-    // Draw SKU label centered underneath QR
     final textPainter = TextPainter(
       text: TextSpan(
         text: code,
@@ -100,18 +133,24 @@ class QrDownloadService {
       throw StateError('Failed to encode QR PNG bytes.');
     }
 
-    final dir = await _qrExportDir();
-    final ts = AppDateUtils.toFileTimestamp(DateTime.now());
-    final file = File(p.join(dir.path, 'QR_${_safeFileSku(code)}_$ts.png'));
-    return file.writeAsBytes(byteData.buffer.asUint8List());
+    return target.writeAsBytes(byteData.buffer.asUint8List());
   }
 
-  /// Generates & saves a printable PDF QR sticker label for the SKU.
-  Future<File> downloadQrPdf(String skuCode) async {
+  /// Generates & saves a printable PDF QR sticker label to the user-selected
+  /// custom location. Returns `null` if cancelled.
+  Future<File?> downloadQrPdf(String skuCode) async {
     final code = skuCode.trim().toUpperCase();
     if (code.isEmpty) {
       throw ArgumentError('SKU code cannot be empty.');
     }
+
+    final ts = AppDateUtils.toFileTimestamp(DateTime.now());
+    final target = await _pickSaveFile(
+      suggestedName: 'QR_${_safeFileSku(code)}_$ts.pdf',
+      extension: 'pdf',
+      typeLabel: 'PDF Document',
+    );
+    if (target == null) return null;
 
     final doc = pw.Document();
     final brand = AppBrandingService.instance.currentAppName;
@@ -169,10 +208,6 @@ class QrDownloadService {
     );
 
     final bytes = await doc.save();
-    final dir = await _qrExportDir();
-    final ts = AppDateUtils.toFileTimestamp(DateTime.now());
-    final file = File(p.join(dir.path, 'QR_${_safeFileSku(code)}_$ts.pdf'));
-    return file.writeAsBytes(bytes);
+    return target.writeAsBytes(bytes);
   }
 }
-
