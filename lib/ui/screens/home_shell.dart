@@ -170,19 +170,19 @@ class _HomeShellState extends State<HomeShell> {
       drawer: isWide
           ? null
           : Drawer(
-              backgroundColor: AppColors.surface,
+              backgroundColor: Theme.of(context).colorScheme.surface,
               child: ListView(
                 padding: EdgeInsets.zero,
                 children: [
                   DrawerHeader(
-                    decoration: const BoxDecoration(color: AppColors.navyPrimary),
+                    decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         const Icon(
                           Icons.inventory_2_outlined,
-                          color: AppColors.textOnPrimary,
+                          color: Colors.white,
                           size: 30,
                         ),
                         const SizedBox(height: AppSpacing.sm),
@@ -192,7 +192,7 @@ class _HomeShellState extends State<HomeShell> {
                             appName,
                             softWrap: true,
                             style: const TextStyle(
-                              color: AppColors.textOnPrimary,
+                              color: Colors.white,
                               fontSize: 18,
                               fontWeight: FontWeight.w700,
                             ),
@@ -215,6 +215,8 @@ class _HomeShellState extends State<HomeShell> {
                     final idx = entry.key;
                     final d = entry.value;
                     final selected = idx == _selectedIndex;
+                    final theme = Theme.of(context);
+                    final isDark = theme.brightness == Brightness.dark;
                     return Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: AppSpacing.sm,
@@ -225,8 +227,8 @@ class _HomeShellState extends State<HomeShell> {
                           borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
                         ),
                         selected: selected,
-                        selectedTileColor: AppColors.accentSoft,
-                        selectedColor: AppColors.navyPrimary,
+                        selectedTileColor: theme.colorScheme.primary.withValues(alpha: isDark ? 0.28 : 0.12),
+                        selectedColor: isDark ? Colors.white : theme.colorScheme.primary,
                         leading: selected ? d.selectedIcon : d.icon,
                         title: Text(
                           d.label,

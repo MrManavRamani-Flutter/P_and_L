@@ -6,10 +6,9 @@ import '../../services/branding/app_theme_service.dart';
 import '../../services/security/app_lock_service.dart';
 import '../widgets/widgets.dart';
 
-/// Tabbed Settings screen cleanly separating:
-/// 1. General  (Software / App Name)
-/// 2. Theme    (Light/Dark Mode + 5 Global Color Presets)
-/// 3. Security (App Lock ON/OFF, PIN, Reset & Forgot Recovery)
+/// Tabbed Settings screen with ONLY 2 clean tabs:
+/// 1. General  (Software Name + Light / Dark Mode toggle)
+/// 2. Security (App Lock ON/OFF, PIN, Reset & Forgot Recovery)
 class SettingsScreen extends StatefulWidget {
   final VoidCallback onLockNow;
 
@@ -156,7 +155,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
+      length: 2,
       child: Column(
         children: [
           Container(
@@ -170,7 +169,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: const TabBar(
               tabs: [
                 Tab(icon: Icon(Icons.tune_outlined), text: 'General'),
-                Tab(icon: Icon(Icons.palette_outlined), text: 'Theme'),
                 Tab(icon: Icon(Icons.security_outlined), text: 'Security'),
               ],
             ),
@@ -179,7 +177,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: TabBarView(
               children: [
                 _buildGeneralTab(),
-                _buildThemeTab(),
                 _buildSecurityTab(),
               ],
             ),
@@ -192,7 +189,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildGeneralTab() {
     return AppPageContainer(
       title: 'General Settings',
-      subtitle: 'Customize software branding & display name',
+      subtitle: 'Software display name and Light / Dark mode',
       children: [
         AppSectionCard(
           title: 'App / Software Name',
@@ -227,94 +224,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
-      ],
-    );
-  }
-
-  Widget _buildThemeTab() {
-    return ValueListenableBuilder<AppThemeState>(
-      valueListenable: AppThemeService.instance.stateNotifier,
-      builder: (context, themeState, _) {
-        return AppPageContainer(
-          title: 'Global App Theme',
-          subtitle: 'Changes the ENTIRE app UI (AppBar, Sidebar, Cards, Tables & Buttons)',
-          children: [
-            AppSectionCard(
-              title: 'Appearance Mode',
-              icon: themeState.isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+        const SizedBox(height: AppSpacing.lg),
+        ValueListenableBuilder<bool>(
+          valueListenable: AppThemeService.instance.isDarkNotifier,
+          builder: (context, isDark, _) {
+            return AppSectionCard(
+              title: 'Appearance',
+              subtitle: 'Switch between Light Mode and Dark Mode',
+              icon: isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Expanded(
-                    child: Text('Enable Dark Mode (Entire App)', softWrap: true),
+                  Expanded(
+                    child: Text(
+                      isDark ? 'Dark Mode (ON)' : 'Light Mode (ON)',
+                      softWrap: true,
+                    ),
                   ),
                   Switch(
-                    value: themeState.isDark,
+                    value: isDark,
                     onChanged: (val) async {
                       await AppThemeService.instance.setDarkMode(val);
                       if (!mounted) return;
                       AppSnackbar.success(
                         context,
-                        val ? 'Dark Mode applied to entire app!' : 'Light Mode applied!',
+                        val ? 'Dark Mode applied!' : 'Light Mode applied!',
                       );
                     },
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            AppSectionCard(
-              title: 'Brand Color Presets',
-              subtitle: 'Tap any color to apply across all screens immediately',
-              icon: Icons.color_lens_outlined,
-              child: Wrap(
-                spacing: AppSpacing.md,
-                runSpacing: AppSpacing.md,
-                children: AppColorPreset.values.map((preset) {
-                  final temp = AppThemeState(preset: preset, isDark: themeState.isDark);
-                  final selected = preset == themeState.preset;
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-                    onTap: () async {
-                      await AppThemeService.instance.setPreset(preset);
-                      if (!mounted) return;
-                      AppSnackbar.success(context, 'Theme set to ${temp.label}!');
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: temp.primaryColor.withValues(alpha: selected ? 0.16 : 0.06),
-                        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-                        border: Border.all(
-                          color: selected ? temp.primaryColor : AppColors.border,
-                          width: selected ? 2 : 1,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          CircleAvatar(radius: 10, backgroundColor: temp.primaryColor),
-                          const SizedBox(width: AppSpacing.sm),
-                          Text(
-                            temp.label,
-                            style: TextStyle(
-                              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                            ),
-                          ),
-                          if (selected) ...[
-                            const SizedBox(width: 6),
-                            Icon(Icons.check_circle, size: 17, color: temp.primaryColor),
-                          ],
-                        ],
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ),
-          ],
-        );
-      },
+            );
+          },
+        ),
+      ],
     );
   }
 
