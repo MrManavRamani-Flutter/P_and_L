@@ -97,25 +97,60 @@ class StockRepository {
     final skus = skuRows.map(SkuItem.fromMap).toList();
     if (skus.isEmpty) return [];
 
+    // Determine cutoff date from the latest closed month snapshot so already-closed
+    // Fresh Inward, Return Inward & Outward Sale are NEVER double-counted!
+    // (All raw transactions remain safely preserved for SKU Ledger & 30d sales.)
+    String? lastClosedEndIso;
+    try {
+      final snapMax = await db.rawQuery(
+        'SELECT MAX(period_key) AS max_key FROM monthly_stock_snapshots',
+      );
+      final maxKey = snapMax.isNotEmpty ? (snapMax.first['max_key'] as String?) : null;
+      if (maxKey != null && maxKey.length == 7) {
+        final parts = maxKey.split('-');
+        final cy = int.tryParse(parts[0]);
+        final cm = int.tryParse(parts[1]);
+        if (cy != null && cm != null) {
+          lastClosedEndIso = AppDateUtils.toIsoDate(DateTime(cy, cm + 1, 0));
+        }
+      }
+    } catch (_) {
+      // Safe fallback when table is empty.
+    }
+
+    final movDateClause = lastClosedEndIso != null
+        ? 'AND movement_date > ? AND movement_date <= ?'
+        : 'AND movement_date BETWEEN ? AND ?';
+    final movDateArgs = lastClosedEndIso != null
+        ? [lastClosedEndIso, todayIso]
+        : [currMonth.startIso, currMonth.endIso];
+
+    final saleDateClause = lastClosedEndIso != null
+        ? 'AND sale_date > ? AND sale_date <= ?'
+        : 'AND sale_date BETWEEN ? AND ?';
+    final saleDateArgs = lastClosedEndIso != null
+        ? [lastClosedEndIso, todayIso]
+        : [currMonth.startIso, currMonth.endIso];
+
     final freshMap = await _sumMap(
       db,
       'SELECT sku_code, SUM(qty) AS total FROM ${StockMovement.tableName} '
-      'WHERE is_deleted = 0 AND movement_type = ? AND movement_date BETWEEN ? AND ? '
+      'WHERE is_deleted = 0 AND movement_type = ? $movDateClause '
       'GROUP BY sku_code',
-      ['fresh_inward', currMonth.startIso, currMonth.endIso],
+      ['fresh_inward', ...movDateArgs],
     );
     final returnMap = await _sumMap(
       db,
       'SELECT sku_code, SUM(qty) AS total FROM ${StockMovement.tableName} '
-      'WHERE is_deleted = 0 AND movement_type = ? AND movement_date BETWEEN ? AND ? '
+      'WHERE is_deleted = 0 AND movement_type = ? $movDateClause '
       'GROUP BY sku_code',
-      ['return_inward', currMonth.startIso, currMonth.endIso],
+      ['return_inward', ...movDateArgs],
     );
     final currSaleMap = await _sumMap(
       db,
       'SELECT sku_code, SUM(qty) AS total FROM ${PortalSale.tableName} '
-      'WHERE is_deleted = 0 AND sale_date BETWEEN ? AND ? GROUP BY sku_code',
-      [currMonth.startIso, currMonth.endIso],
+      'WHERE is_deleted = 0 $saleDateClause GROUP BY sku_code',
+      saleDateArgs,
     );
     final prevSaleMap = await _sumMap(
       db,
