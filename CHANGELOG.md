@@ -9,6 +9,9 @@
 - **`SilaiScreen` Upgraded:** Added KPI cards (`Total Given`, `Received`, `Pending`, `Completion %`), quick status filters (`All`, `Pending`, `Completed`), compact no-scroll desktop table, and visible **`Notes / Shortage Remark`** column (matches Excel col `O`: e.g., `"1 DAGA WALO"`, `"2 pis fabric ochu"`).
 - **`EmbScreen` Upgraded:** Added KPI cards (`Total Issued`, `Received`, `EMB Pending`, `Completion %`), quick filters (`All`, `Pending`, `Done`), red/green `Pending` pill, and compact no-scroll desktop table.
 - Verified `Return Inward` (`1,422`), `Fresh Inward` (`1,939`), `DAILY SALES` (`2,146`), `Last month sale` (`2,466`), `last30days` (`2,238`), and `INVENTORY DATA` (`8,976` stock, `503` EMB pending).
+- **Fixed `Silai Pending` vs `EMB Pending` filter bug:** Both KPI cards previously pointed to the same combined `pendingWork` filter; split into distinct `silaiPending` and `embPending` filters & buttons.
+- **Added Global Combined App Theme (`AppThemeService`):** Light / Dark Mode + 5 Brand Color Presets (`Navy`, `Emerald`, `Indigo`, `Slate`, `Teal`) updating the ENTIRE app simultaneously (AppBar, Sidebar, Cards, Tables, Buttons, Inputs).
+- **Tabbed Settings Screen:** Cleanly organized into 3 tabs (`General`, `Theme`, `Security`).
 
 ---
 

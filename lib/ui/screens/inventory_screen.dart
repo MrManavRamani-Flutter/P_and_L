@@ -6,7 +6,7 @@ import '../../data/repositories/stock_repository.dart';
 import '../widgets/widgets.dart';
 import 'sku_ledger_screen.dart';
 
-enum _StockFilter { all, emptyStock, reorder, pendingWork }
+enum _StockFilter { all, emptyStock, reorder, silaiPending, embPending }
 
 /// Clean, compact Inventory Master screen matching the conditional highlighting
 /// of `OM MAVTAR STOCK` Google Sheet — zero horizontal scroll on desktop!
@@ -210,12 +210,15 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final emptyCount = _rows.where((r) => r.officeInventory <= 0).length;
     final reorderCount = _rows.where((r) => r.productionRequirement > 0).length;
 
+    final silaiPendCount = _rows.where((r) => r.silaiPending > 0).length;
+    final embPendCount = _rows.where((r) => r.embPending > 0).length;
+
     final visible = switch (_filter) {
       _StockFilter.all => _rows,
       _StockFilter.emptyStock => _rows.where((r) => r.officeInventory <= 0).toList(),
       _StockFilter.reorder => _rows.where((r) => r.productionRequirement > 0).toList(),
-      _StockFilter.pendingWork =>
-        _rows.where((r) => r.silaiPending > 0 || r.embPending > 0).toList(),
+      _StockFilter.silaiPending => _rows.where((r) => r.silaiPending > 0).toList(),
+      _StockFilter.embPending => _rows.where((r) => r.embPending > 0).toList(),
     };
 
     return AppPageContainer(
@@ -265,20 +268,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
             SummaryCard(
               title: 'Silai Pending',
               value: '$totalSilaiPend',
-              subtitle: 'In progress',
+              subtitle: '$silaiPendCount SKUs (tap)',
               accentColor: AppColors.warning,
               tintBackground: AppColors.warningBg,
               icon: Icons.content_cut_outlined,
-              onTap: () => setState(() => _filter = _StockFilter.pendingWork),
+              onTap: () => setState(() => _filter = _StockFilter.silaiPending),
             ),
             SummaryCard(
               title: 'EMB Pending',
               value: '$totalEmbPend',
-              subtitle: 'In progress',
+              subtitle: '$embPendCount SKUs (tap)',
               accentColor: AppColors.info,
               tintBackground: AppColors.infoBg,
               icon: Icons.auto_awesome_outlined,
-              onTap: () => setState(() => _filter = _StockFilter.pendingWork),
+              onTap: () => setState(() => _filter = _StockFilter.embPending),
             ),
           ],
         ),
@@ -290,7 +293,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
             _filterBtn('All (${_rows.length})', _StockFilter.all),
             _filterBtn('Empty ($emptyCount)', _StockFilter.emptyStock),
             _filterBtn('Reorder ($reorderCount)', _StockFilter.reorder),
-            _filterBtn('Pending Work', _StockFilter.pendingWork),
+            _filterBtn('Silai Pending ($silaiPendCount)', _StockFilter.silaiPending),
+            _filterBtn('EMB Pending ($embPendCount)', _StockFilter.embPending),
           ],
         ),
         const SizedBox(height: AppSpacing.md),

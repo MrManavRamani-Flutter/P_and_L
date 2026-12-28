@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_spacing.dart';
+import '../../core/theme/theme.dart';
 import '../../services/branding/app_branding_service.dart';
+import '../../services/branding/app_theme_service.dart';
 import '../../services/security/app_lock_service.dart';
 import '../widgets/widgets.dart';
 
-/// Security & Lock Settings screen:
-/// - Lock ON / OFF toggle
-/// - Setup / Change / Reset PIN
-/// - Offline Forgot PIN recovery question setup
-/// - Lock Now button
+/// Tabbed Settings screen cleanly separating:
+/// 1. General  (Software / App Name)
+/// 2. Theme    (Light/Dark Mode + 5 Global Color Presets)
+/// 3. Security (App Lock ON/OFF, PIN, Reset & Forgot Recovery)
 class SettingsScreen extends StatefulWidget {
   final VoidCallback onLockNow;
 
@@ -93,7 +93,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _answerCtrl.clear();
     await _load();
     if (!mounted) return;
-    AppSnackbar.success(context, 'App Lock enabled! Next app launch will ask for PIN.');
+    AppSnackbar.success(context, 'App Lock enabled! Next launch will ask for PIN.');
   }
 
   Future<void> _toggleLock(bool enable) async {
@@ -129,7 +129,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final confirmed = await AppConfirmDialog.show(
       context,
       title: 'Reset App Lock?',
-      message: 'This will remove the saved PIN and security question. You can set a new one anytime.',
+      message: 'This will remove the saved PIN and security question.',
       confirmLabel: 'Reset Lock',
       destructive: true,
     );
@@ -142,26 +142,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return AppPageContainer(
-      title: 'Settings & Security',
-      subtitle: 'Manage App Lock (ON/OFF), Reset PIN, and Forgot PIN recovery',
-      actions: [
-        AppStatusBadge(
-          label: _lockEnabled ? 'Lock ON' : 'Lock OFF',
-          tone: _lockEnabled ? AppStatusTone.success : AppStatusTone.warning,
-          icon: _lockEnabled ? Icons.lock_outline : Icons.lock_open_outlined,
-        ),
-        if (_lockEnabled)
-          AppSecondaryButton(
-            label: 'Lock Now',
-            icon: Icons.lock_outline,
-            onPressed: widget.onLockNow,
+    return DefaultTabController(
+      length: 3,
+      child: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surface,
+              border: Border(
+                bottom: BorderSide(color: Theme.of(context).dividerColor),
+              ),
+            ),
+            child: const TabBar(
+              tabs: [
+                Tab(icon: Icon(Icons.tune_outlined), text: 'General'),
+                Tab(icon: Icon(Icons.palette_outlined), text: 'Theme'),
+                Tab(icon: Icon(Icons.security_outlined), text: 'Security'),
+              ],
+            ),
           ),
-      ],
+          Expanded(
+            child: TabBarView(
+              children: [
+                _buildGeneralTab(),
+                _buildThemeTab(),
+                _buildSecurityTab(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGeneralTab() {
+    return AppPageContainer(
+      title: 'General Settings',
+      subtitle: 'Customize software branding & display name',
       children: [
         AppSectionCard(
           title: 'App / Software Name',
-          subtitle: 'Customize the software name — updates immediately everywhere',
+          subtitle: 'Updates LIVE everywhere without restarting',
           icon: Icons.badge_outlined,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -192,7 +214,115 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
+      ],
+    );
+  }
+
+  Widget _buildThemeTab() {
+    return ValueListenableBuilder<AppThemeState>(
+      valueListenable: AppThemeService.instance.stateNotifier,
+      builder: (context, themeState, _) {
+        return AppPageContainer(
+          title: 'Global App Theme',
+          subtitle: 'Changes the ENTIRE app UI (AppBar, Sidebar, Cards, Tables & Buttons)',
+          children: [
+            AppSectionCard(
+              title: 'Appearance Mode',
+              icon: themeState.isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Expanded(
+                    child: Text('Enable Dark Mode (Entire App)', softWrap: true),
+                  ),
+                  Switch(
+                    value: themeState.isDark,
+                    onChanged: (val) async {
+                      await AppThemeService.instance.setDarkMode(val);
+                      if (!mounted) return;
+                      AppSnackbar.success(
+                        context,
+                        val ? 'Dark Mode applied to entire app!' : 'Light Mode applied!',
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            AppSectionCard(
+              title: 'Brand Color Presets',
+              subtitle: 'Tap any color to apply across all screens immediately',
+              icon: Icons.color_lens_outlined,
+              child: Wrap(
+                spacing: AppSpacing.md,
+                runSpacing: AppSpacing.md,
+                children: AppColorPreset.values.map((preset) {
+                  final temp = AppThemeState(preset: preset, isDark: themeState.isDark);
+                  final selected = preset == themeState.preset;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                    onTap: () async {
+                      await AppThemeService.instance.setPreset(preset);
+                      if (!mounted) return;
+                      AppSnackbar.success(context, 'Theme set to ${temp.label}!');
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: temp.primaryColor.withValues(alpha: selected ? 0.16 : 0.06),
+                        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                        border: Border.all(
+                          color: selected ? temp.primaryColor : AppColors.border,
+                          width: selected ? 2 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircleAvatar(radius: 10, backgroundColor: temp.primaryColor),
+                          const SizedBox(width: AppSpacing.sm),
+                          Text(
+                            temp.label,
+                            style: TextStyle(
+                              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                            ),
+                          ),
+                          if (selected) ...[
+                            const SizedBox(width: 6),
+                            Icon(Icons.check_circle, size: 17, color: temp.primaryColor),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildSecurityTab() {
+    return AppPageContainer(
+      title: 'Security & App Lock',
+      subtitle: 'Manage startup PIN lock, reset PIN, and offline recovery',
+      actions: [
+        AppStatusBadge(
+          label: _lockEnabled ? 'Lock ON' : 'Lock OFF',
+          tone: _lockEnabled ? AppStatusTone.success : AppStatusTone.warning,
+          icon: _lockEnabled ? Icons.lock_outline : Icons.lock_open_outlined,
+        ),
+        if (_lockEnabled)
+          AppSecondaryButton(
+            label: 'Lock Now',
+            icon: Icons.lock_outline,
+            onPressed: widget.onLockNow,
+          ),
+      ],
+      children: [
         AppSectionCard(
           title: 'App Lock Control',
           subtitle: 'When ON, login screen appears every time the app is reopened',
@@ -200,13 +330,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Expanded(
-                child: Text('Enable Startup PIN Lock', softWrap: true),
-              ),
-              Switch(
-                value: _lockEnabled,
-                onChanged: _toggleLock,
-              ),
+              const Expanded(child: Text('Enable Startup PIN Lock', softWrap: true)),
+              Switch(value: _lockEnabled, onChanged: _toggleLock),
             ],
           ),
         ),
@@ -294,4 +419,3 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 }
-

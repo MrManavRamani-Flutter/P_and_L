@@ -242,8 +242,9 @@ class _AppDataTableState extends State<AppDataTable> {
                     sortColumnIndex: _sortColumnIndex,
                     sortAscending: _sortAscending,
                     headingRowHeight: 40,
-                    headingRowColor:
-                        WidgetStateProperty.all(AppColors.navyPrimary),
+                    headingRowColor: WidgetStateProperty.all(
+                      Theme.of(context).colorScheme.primary,
+                    ),
                     dataRowMinHeight: 42,
                     dataRowMaxHeight: double.infinity,
                     columnSpacing: widget.columnSpacing,
