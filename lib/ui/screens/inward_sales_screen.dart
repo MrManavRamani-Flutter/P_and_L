@@ -165,7 +165,7 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
                     message: 'Add daily portal sales above.',
                   )
                 : AppDataTable(
-                    columns: const ['Date', 'SKU', 'Channel', 'Qty'],
+                    columns: const ['Sale Date', 'SKU', 'Sales Channel', 'Quantity'],
                     rows: _sales
                         .map((s) => [
                               Text(s.saleDate),
@@ -187,7 +187,7 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
                     message: 'Add Fresh Inward or Return Inward entries above.',
                   )
                 : AppDataTable(
-                    columns: const ['Date', 'Type', 'SKU', 'Qty', 'Notes'],
+                    columns: const ['Movement Date', 'Movement Type', 'SKU', 'Quantity', 'Notes'],
                     rows: _movements
                         .map((m) => [
                               Text(m.movementDate),

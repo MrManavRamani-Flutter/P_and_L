@@ -157,7 +157,7 @@ class _SkuLedgerScreenState extends State<SkuLedgerScreen> {
                   title: 'Chronological Stock Ledger (${_ledgerRows.length} rows)',
                   icon: Icons.receipt_long_outlined,
                   child: AppDataTable(
-                    columns: const ['Date', 'Type', 'Channel / Note', 'In (+)', 'Out (−)', 'Balance'],
+                    columns: const ['Date', 'Type', 'Channel / Note', 'Inward (+)', 'Outward (−)', 'Balance'],
                     rows: _ledgerRows
                         .map((row) => row.map((c) => Text(c, softWrap: true)).toList())
                         .toList(),
@@ -188,7 +188,7 @@ class _SkuLedgerScreenState extends State<SkuLedgerScreen> {
                     title: 'EMB Programs (${_emb.length})',
                     icon: Icons.auto_awesome_outlined,
                     child: AppDataTable(
-                      columns: const ['Issue Date', 'Challan', 'Part', 'Issued', 'Recv.', 'Pending', 'Days', 'Status'],
+                      columns: const ['Issue Date', 'Challan No.', 'Part', 'Issue Piece', 'Received Piece', 'Pending Piece', 'Days', 'Status'],
                       rows: _emb.map((e) {
                         final dt = DateTime.tryParse(e.issueDate) ?? DateTime.now();
                         return [

@@ -227,10 +227,21 @@ class _SilaiScreenState extends State<SilaiScreen> {
           )
         else
           AppDataTable(
-            minWidth: 940,
-            columnSpacing: 8,
-            horizontalMargin: 10,
-            columns: const ['Date', 'PRO', 'Party', 'Prio', 'SKU', 'Given', 'Recv', 'Pend', 'Notes', 'Lot'],
+            minWidth: 1080,
+            columnSpacing: 12,
+            horizontalMargin: 12,
+            columns: const [
+              'PRO Date',
+              'PRO No.',
+              'Party Name',
+              'Priority',
+              'SKU',
+              'Given Qty',
+              'Received (Lots)',
+              'Pending Qty',
+              'Notes / Remark',
+              'Add Lot',
+            ],
             rows: visible.map((s) {
               final p = s.program;
               return [

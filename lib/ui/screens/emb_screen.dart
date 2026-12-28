@@ -226,10 +226,21 @@ class _EmbScreenState extends State<EmbScreen> {
           )
         else
           AppDataTable(
-            minWidth: 920,
-            columnSpacing: 8,
-            horizontalMargin: 10,
-            columns: const ['Date', 'Challan', 'SKU', 'Part', 'Issued', 'Recv', 'Pend', 'Days', 'Status', 'Act'],
+            minWidth: 1060,
+            columnSpacing: 12,
+            horizontalMargin: 12,
+            columns: const [
+              'Issue Date',
+              'Challan No.',
+              'SKU',
+              'Part',
+              'Issue Piece',
+              'Received Piece',
+              'Pending Piece',
+              'Days',
+              'Status',
+              'Action',
+            ],
             rows: visible.map((e) {
               final dt = DateTime.tryParse(e.issueDate) ?? DateTime.now();
               final days = InventoryFormulas.exactDaysElapsed(dt);
@@ -249,7 +260,7 @@ class _EmbScreenState extends State<EmbScreen> {
                   label: e.status,
                   tone: e.status == 'DONE' ? AppStatusTone.success : AppStatusTone.warning,
                 ),
-                AppSecondaryButton(label: 'Recv', onPressed: () => _receiveDialog(e)),
+                AppSecondaryButton(label: 'Receive', onPressed: () => _receiveDialog(e)),
               ];
             }).toList(),
           ),

@@ -241,7 +241,7 @@ class _AppDataTableState extends State<AppDataTable> {
                   child: DataTable(
                     sortColumnIndex: _sortColumnIndex,
                     sortAscending: _sortAscending,
-                    headingRowHeight: 40,
+                    headingRowHeight: 50,
                     headingRowColor: WidgetStateProperty.all(
                       Theme.of(context).colorScheme.primary,
                     ),
@@ -265,7 +265,11 @@ class _AppDataTableState extends State<AppDataTable> {
                         label: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(label, softWrap: true, style: headerStyle),
+                            Text(
+                              label,
+                              softWrap: true,
+                              style: headerStyle.copyWith(height: 1.2),
+                            ),
                             if (widget.enableSort && isSorted) ...[
                               const SizedBox(width: 2),
                               Icon(
