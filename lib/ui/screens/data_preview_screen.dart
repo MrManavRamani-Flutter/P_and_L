@@ -159,27 +159,108 @@ class _DataPreviewScreenState extends State<DataPreviewScreen> {
 
     return ExcelSheetData(
       sheetName: 'INVENTORY DATA',
+      totalRow: [
+        'TOTAL',
+        '${filtered.fold<int>(0, (s, r) => s + r.sku.openingStock)}',
+        '${filtered.fold<int>(0, (s, r) => s + r.freshInward)}',
+        '${filtered.fold<int>(0, (s, r) => s + r.returnInward)}',
+        '${filtered.fold<int>(0, (s, r) => s + r.currentMonthOutward)}',
+        '${filtered.fold<int>(0, (s, r) => s + r.officeInventory)}',
+        '${filtered.fold<int>(0, (s, r) => s + r.lastMonthSale)}',
+        '${filtered.fold<int>(0, (s, r) => s + r.currentMonthOutward)}',
+        '${filtered.fold<int>(0, (s, r) => s + r.last30DaysSale)}',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '${filtered.fold<int>(0, (s, r) => s + r.silaiPending)}',
+        '${filtered.fold<int>(0, (s, r) => s + r.totalSilaiProgram)}',
+        '${filtered.fold<int>(0, (s, r) => s + r.embPending)}',
+        '${filtered.fold<int>(0, (s, r) => s + r.totalEmbProgram)}',
+        '',
+        '',
+        MoneyUtils.paiseToRupees(filtered.fold<int>(0, (s, r) => s + r.valuation2026Paise)).toStringAsFixed(2),
+      ],
+      headerBgHexes: const [
+        '#EFEFEF', // SKU
+        '#B4A7D6', // Opening Stock
+        '#CFE2F3', // Fresh Inward
+        '#FCE5CD', // Return Inward
+        '#FCE5CD', // Outward
+        '#38761D', // Office INVENTORY
+        '#EFEFEF', // Last month sale
+        '#EFEFEF', // CURRENT MONTH
+        '#EFEFEF', // Last 30 Days Sale
+        '#EFEFEF', // AVR SALE DAY
+        '#D9EAD3', // Age 1
+        '#FFFF00', // Lead
+        '#FFFF00', // P req.
+        '#FFFF00', // Fabric Lead
+        '#FFFF00', // Work Lead
+        '#FFFF00', // Silai Lead
+        '#FFFF00', // SILAY PENDING
+        '#D9EAD3', // Total Silai
+        '#FFFF00', // EMB Pending
+        '#D9EAD3', // Total EMB
+        '#EFEFEF', // Price 2025
+        '#EFEFEF', // Price 2026
+        '#D9EAD3', // Valuation 2026
+      ],
+      headerFgHexes: const [
+        '#000000', '#000000', '#000000', '#000000', '#000000',
+        '#FFFFFF', // Office INVENTORY
+        '#000000', '#000000', '#000000', '#000000', '#000000',
+        '#000000', '#000000', '#000000', '#000000', '#000000',
+        '#000000', '#000000', '#000000', '#000000', '#000000',
+        '#000000', '#000000',
+      ],
+      cellBgHexes: filtered.map((r) {
+        final bg = List<String?>.filled(23, null);
+        bg[1] = '#38761D'; // Opening (deep green like sheet)
+        bg[2] = '#CFE2F3'; // Fresh Inward
+        bg[3] = '#FCE5CD'; // Return Inward
+        bg[4] = '#FCE5CD'; // Outward
+        bg[5] = r.officeInventory <= 0 ? '#FF0000' : '#38761D'; // Office Inventory conditional
+        bg[10] = (r.stockAgeDays != null && r.stockAgeDays! >= 90) ? '#6AA84F' : '#D9EAD3';
+        bg[12] = r.productionRequirement > 0 ? '#FF0000' : (r.productionRequirement.round() == 0 ? '#FFF2CC' : '#D9EAD3');
+        bg[13] = '#FFFF99';
+        bg[14] = '#FFFF99';
+        bg[15] = '#FFFF99';
+        if (r.silaiPending > 0) bg[16] = '#FFF2CC';
+        if (r.embPending > 0) bg[18] = '#FFF2CC';
+        return bg;
+      }).toList(),
+      cellFgHexes: filtered.map((r) {
+        final fg = List<String?>.filled(23, '#0F172A');
+        fg[1] = '#FFFFFF';
+        fg[5] = '#FFFFFF';
+        if (r.productionRequirement > 0) fg[12] = '#FFFFFF';
+        return fg;
+      }).toList(),
       headers: const [
         'SKU',
-        'Opening Stock',
+        'OPENING STOCK',
         'Fresh Inward',
         'Return Inward',
-        'Outward Sale',
-        'Office Inventory',
-        'Last Month Sale',
-        'Current Month Sale',
+        'OUTWARD',
+        'Office INVENTORY',
+        'Last month sale',
+        'CURRENT MONTH',
         'Last 30 Days Sale',
-        'Avg Sale / Day',
-        'Stock Age',
-        'Lead Days',
-        'Production Req.',
-        'Fabric Lead Days',
-        'Work Lead Days',
-        'Silai Lead Days',
-        'Silai Pending',
-        'Total Silai Program',
+        'AVR SALE DAY',
+        'Age 1',
+        'Lead',
+        'P req.',
+        'Fabric lead time',
+        'Work lead time',
+        'Silai lead time',
+        'SILAY PENDING',
+        'TOTAL SILAI PROGRAM',
         'EMB Pending',
-        'Total EMB Program',
+        'TOTAL EMB PROGRAM',
         'Price 2025',
         'Price 2026',
         'Valuation 2026',
@@ -240,7 +321,7 @@ class _DataPreviewScreenState extends State<DataPreviewScreen> {
         .where((s) => _matchesQuery([s.saleDate, s.skuCode, s.channel]))
         .toList();
     return ExcelSheetData(
-      sheetName: 'Outward Portal Sales',
+      sheetName: 'DAILY PORTAL SALES',
       headers: const ['Sale Date', 'SKU', 'Sales Channel', 'Quantity'],
       rows: filtered
           .map((s) => [s.saleDate, s.skuCode, s.channel, '${s.qty}'])
@@ -384,8 +465,10 @@ class _DataPreviewScreenState extends State<DataPreviewScreen> {
     final silai = _buildSilaiSheet();
     final emb = _buildEmbSheet();
 
+    // Exact tab order matching `OM MAVTAR STOCK-NOVEMBER-2026.xlsx`:
+    // INVENTORY DATA • Return Inward • Fresh Inward • DAILY PORTAL SALES • silai program • emb
     return switch (_selectedSheet) {
-      ExportSheetOption.allWorkbook => [inv, fresh, ret, out, silai, emb],
+      ExportSheetOption.allWorkbook => [inv, ret, fresh, out, silai, emb],
       ExportSheetOption.inventoryData => [inv],
       ExportSheetOption.freshInward => [fresh],
       ExportSheetOption.returnInward => [ret],
@@ -439,6 +522,10 @@ class _DataPreviewScreenState extends State<DataPreviewScreen> {
         sheets: sheets,
       );
       if (!mounted) return;
+      if (file == null) {
+        setState(() => _exporting = false);
+        return; // User cancelled Save As dialog.
+      }
       AppSnackbar.success(
         context,
         'Excel exported (${sheets.length} sheet${sheets.length > 1 ? 's' : ''}, $totalRows rows): ${file.path}',

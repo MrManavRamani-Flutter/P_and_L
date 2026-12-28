@@ -1,4 +1,4 @@
-﻿# OM MAVTAR Stock & P&L — Windows Release Build CLI
+# OM MAVTAR Stock & P&L — Windows Release Build CLI
 # Run on a Windows PC with Flutter + Visual Studio C++ Desktop Build Tools installed.
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1
@@ -48,3 +48,4 @@ Compress-Archive -Path "$BuildOut\*" -DestinationPath $ZipPath -CompressionLevel
 Write-Host "`n[DONE] Windows package ready:" -ForegroundColor Green
 Write-Host "  $ZipPath" -ForegroundColor White
 Write-Host "`nShare this ZIP (or upload to GitHub Releases). Users just extract & run embroidery_pro.exe!" -ForegroundColor Gray
+

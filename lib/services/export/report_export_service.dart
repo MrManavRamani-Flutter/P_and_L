@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:excel/excel.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
@@ -8,21 +9,32 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/utils/date_utils.dart';
 
-/// Represents a single worksheet inside an exported Excel (.xlsx) workbook.
+/// Represents a single worksheet inside an exported Excel (.xlsx) workbook
+/// with optional reference-style Row 1 totals, per-column header colors, and
+/// conditional cell background/text colors.
 class ExcelSheetData {
   final String sheetName;
   final List<String> headers;
   final List<List<String>> rows;
+  final List<String>? totalRow; // Optional Row 1 summary bar (matches Google Sheet!)
+  final List<String>? headerBgHexes; // Optional per-column header hex (e.g. '#38761D')
+  final List<String>? headerFgHexes; // Optional per-column header text hex
+  final List<List<String?>>? cellBgHexes; // Optional per-cell fill hex
+  final List<List<String?>>? cellFgHexes; // Optional per-cell text hex
 
   const ExcelSheetData({
     required this.sheetName,
     required this.headers,
     required this.rows,
+    this.totalRow,
+    this.headerBgHexes,
+    this.headerFgHexes,
+    this.cellBgHexes,
+    this.cellFgHexes,
   });
 }
 
-/// Cross-platform pure-Dart export service for Excel (.xlsx), CSV (.csv),
-/// and PDF (.pdf) reports. Works on Windows, macOS, Android, and iOS.
+/// Cross-platform pure-Dart export service for styled Excel (.xlsx), CSV, and PDF.
 class ReportExportService {
   ReportExportService._();
   static final ReportExportService instance = ReportExportService._();
@@ -36,7 +48,27 @@ class ReportExportService {
     return dir;
   }
 
-  /// Generates RFC-4180 safe CSV string for live preview & file saving.
+  /// Opens native Save As dialog on macOS & Windows so user can save directly
+  /// to Desktop / Downloads / any folder. Returns `null` if cancelled.
+  Future<File?> _pickSaveFile(String suggestedName, String extension, String label) async {
+    if (Platform.isMacOS || Platform.isWindows) {
+      final location = await getSaveLocation(
+        suggestedName: suggestedName,
+        acceptedTypeGroups: [
+          XTypeGroup(label: label, extensions: [extension]),
+        ],
+      );
+      if (location == null) return null;
+      var path = location.path;
+      if (!path.toLowerCase().endsWith('.$extension')) {
+        path = '$path.$extension';
+      }
+      return File(path);
+    }
+    final dir = await _exportDir();
+    return File(p.join(dir.path, suggestedName));
+  }
+
   String buildCsvContent({
     required List<String> headers,
     required List<List<String>> rows,
@@ -64,8 +96,7 @@ class ReportExportService {
     final dir = await _exportDir();
     final ts = AppDateUtils.toFileTimestamp(DateTime.now());
     final file = File(p.join(dir.path, '${baseName}_$ts.csv'));
-    final content = buildCsvContent(headers: headers, rows: rows);
-    return file.writeAsString(content);
+    return file.writeAsString(buildCsvContent(headers: headers, rows: rows));
   }
 
   Future<File> exportExcel({
@@ -74,50 +105,42 @@ class ReportExportService {
     required List<String> headers,
     required List<List<String>> rows,
   }) async {
-    final excel = Excel.createExcel();
-    final defaultSheet = excel.getDefaultSheet();
-    final targetSheet = sheetName.length > 31 ? sheetName.substring(0, 31) : sheetName;
-    if (defaultSheet != null && defaultSheet != targetSheet) {
-      excel.rename(defaultSheet, targetSheet);
-    }
-    final sheet = excel[targetSheet];
-
-    sheet.appendRow(headers.map((h) => TextCellValue(h)).toList());
-    for (final row in rows) {
-      sheet.appendRow(row.map((c) => TextCellValue(c)).toList());
-    }
-
-    final bytes = excel.encode();
-    if (bytes == null) {
-      throw StateError('Failed to encode Excel (.xlsx) workbook.');
-    }
-    final dir = await _exportDir();
-    final ts = AppDateUtils.toFileTimestamp(DateTime.now());
-    final file = File(p.join(dir.path, '${baseName}_$ts.xlsx'));
-    return file.writeAsBytes(bytes);
+    final f = await exportMultiSheetExcel(
+      baseName: baseName,
+      useSaveDialog: false,
+      sheets: [ExcelSheetData(sheetName: sheetName, headers: headers, rows: rows)],
+    );
+    return f!;
   }
 
-  /// Exports one OR multiple sheets into a single formatted `.xlsx` workbook
-  /// mirroring the exact reference Google Sheet (`OM MAVTAR STOCK`).
-  /// - Navy header row with bold white text
-  /// - Auto-typed integer/double cells so Excel SUM/filters work immediately
-  /// - Clean 31-character safe Excel sheet names
-  Future<File> exportMultiSheetExcel({
+  /// Exports one OR multiple reference-styled sheets into a single `.xlsx`
+  /// workbook matching `OM MAVTAR STOCK-NOVEMBER-2026.xlsx`:
+  /// - Optional Row 1 grand total bar
+  /// - Per-column color-coded header row
+  /// - Conditional Red/Amber/Green cell formatting
+  /// - Typed numbers so Excel/Numbers formulas & filters work cleanly
+  /// - Auto-fit column widths (zero clipped text!)
+  Future<File?> exportMultiSheetExcel({
     required String baseName,
     required List<ExcelSheetData> sheets,
+    bool useSaveDialog = true,
   }) async {
     if (sheets.isEmpty) {
       throw ArgumentError('At least one sheet is required for Excel export.');
     }
 
+    final ts = AppDateUtils.toFileTimestamp(DateTime.now());
+    final suggestedName = '${baseName}_$ts.xlsx';
+    final targetFile = useSaveDialog
+        ? await _pickSaveFile(suggestedName, 'xlsx', 'Excel Workbook')
+        : File(p.join((await _exportDir()).path, suggestedName));
+    if (targetFile == null) return null;
+
     final excel = Excel.createExcel();
     final defaultSheet = excel.getDefaultSheet();
-    final headerStyle = CellStyle(
-      bold: true,
-      backgroundColorHex: ExcelColor.fromHexString('#17365D'),
-      fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      horizontalAlign: HorizontalAlign.Left,
-      verticalAlign: VerticalAlign.Center,
+    final thinBorder = Border(
+      borderStyle: BorderStyle.Thin,
+      borderColorHex: ExcelColor.fromHexString('#CBD5E1'),
     );
 
     String safeSheetName(String raw) {
@@ -146,23 +169,93 @@ class ReportExportService {
         excel.rename(defaultSheet, targetName);
       }
       final sheet = excel[targetName];
+      var rowCursor = 0;
 
-      // Header row (styled Navy + bold white)
-      for (var c = 0; c < spec.headers.length; c++) {
-        final cell = sheet.cell(
-          CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0),
-        );
-        cell.value = TextCellValue(spec.headers[c]);
-        cell.cellStyle = headerStyle;
+      // Optional Row 1 Grand Total Summary Bar (matches Google Sheet Row 1!)
+      if (spec.totalRow != null) {
+        for (var c = 0; c < spec.totalRow!.length; c++) {
+          final cell = sheet.cell(
+            CellIndex.indexByColumnRow(columnIndex: c, rowIndex: rowCursor),
+          );
+          cell.value = toCellValue(spec.totalRow![c]);
+          final bgHex = (c >= 1 && c <= 5)
+              ? '#D5A6BD'
+              : (c >= 10 && c <= 19)
+                  ? '#B6D7A8'
+                  : '#EFEFEF';
+          cell.cellStyle = CellStyle(
+            bold: true,
+            backgroundColorHex: ExcelColor.fromHexString(bgHex),
+            fontColorHex: ExcelColor.fromHexString('#000000'),
+            horizontalAlign: c == 0 ? HorizontalAlign.Left : HorizontalAlign.Right,
+            verticalAlign: VerticalAlign.Center,
+            leftBorder: thinBorder,
+            rightBorder: thinBorder,
+            topBorder: thinBorder,
+            bottomBorder: thinBorder,
+          );
+        }
+        rowCursor++;
       }
 
-      // Data rows (typed numbers so Excel formulas & filters work properly)
+      // Header row (reference color-coded columns or classic Navy)
+      for (var c = 0; c < spec.headers.length; c++) {
+        final bgHex = (spec.headerBgHexes != null && c < spec.headerBgHexes!.length)
+            ? spec.headerBgHexes![c]
+            : '#17365D';
+        final fgHex = (spec.headerFgHexes != null && c < spec.headerFgHexes!.length)
+            ? spec.headerFgHexes![c]
+            : '#FFFFFF';
+        final cell = sheet.cell(
+          CellIndex.indexByColumnRow(columnIndex: c, rowIndex: rowCursor),
+        );
+        cell.value = TextCellValue(spec.headers[c]);
+        cell.cellStyle = CellStyle(
+          bold: true,
+          backgroundColorHex: ExcelColor.fromHexString(bgHex),
+          fontColorHex: ExcelColor.fromHexString(fgHex),
+          horizontalAlign: HorizontalAlign.Center,
+          verticalAlign: VerticalAlign.Center,
+          textWrapping: TextWrapping.WrapText,
+          leftBorder: thinBorder,
+          rightBorder: thinBorder,
+          topBorder: thinBorder,
+          bottomBorder: thinBorder,
+        );
+      }
+      rowCursor++;
+
+      // Data rows with optional conditional Red/Amber/Green formatting
       for (var r = 0; r < spec.rows.length; r++) {
         final row = spec.rows[r];
         for (var c = 0; c < row.length; c++) {
-          sheet
-              .cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r + 1))
-              .value = toCellValue(row[c]);
+          final cell = sheet.cell(
+            CellIndex.indexByColumnRow(columnIndex: c, rowIndex: rowCursor + r),
+          );
+          cell.value = toCellValue(row[c]);
+
+          final bgHex = (spec.cellBgHexes != null &&
+                  r < spec.cellBgHexes!.length &&
+                  c < spec.cellBgHexes![r].length)
+              ? spec.cellBgHexes![r][c]
+              : null;
+          final fgHex = (spec.cellFgHexes != null &&
+                  r < spec.cellFgHexes!.length &&
+                  c < spec.cellFgHexes![r].length)
+              ? spec.cellFgHexes![r][c]
+              : null;
+
+          cell.cellStyle = CellStyle(
+            bold: bgHex == '#FF0000' || c == 0,
+            backgroundColorHex: bgHex != null
+                ? ExcelColor.fromHexString(bgHex)
+                : (r.isOdd ? ExcelColor.fromHexString('#F8FAFC') : ExcelColor.fromHexString('#FFFFFF')),
+            fontColorHex: ExcelColor.fromHexString(fgHex ?? '#0F172A'),
+            leftBorder: thinBorder,
+            rightBorder: thinBorder,
+            topBorder: thinBorder,
+            bottomBorder: thinBorder,
+          );
         }
       }
 
@@ -174,7 +267,7 @@ class ReportExportService {
             maxLen = spec.rows[r][c].length;
           }
         }
-        sheet.setColumnWidth(c, (maxLen + 3).clamp(11, 32).toDouble());
+        sheet.setColumnWidth(c, (maxLen + 4).clamp(11, 32).toDouble());
       }
     }
 
@@ -182,10 +275,7 @@ class ReportExportService {
     if (bytes == null) {
       throw StateError('Failed to encode multi-sheet Excel (.xlsx) workbook.');
     }
-    final dir = await _exportDir();
-    final ts = AppDateUtils.toFileTimestamp(DateTime.now());
-    final file = File(p.join(dir.path, '${baseName}_$ts.xlsx'));
-    return file.writeAsBytes(bytes);
+    return targetFile.writeAsBytes(bytes);
   }
 
   Future<File> exportPdf({
