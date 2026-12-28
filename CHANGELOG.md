@@ -4,7 +4,19 @@
 
 ---
 
-## v1.2.0 — 28 December 2026 (Current)
+## v1.2.1 — 28 December 2026 (Current)
+### UI / UX Upgrades
+- **Zero Horizontal Scroll on Desktop:** Compact `AppDataTable` (`columnSpacing: 8`, `horizontalMargin: 10`, short headers, `maxWidth: 1600`) fits ALL 15 columns + `Ledger / Edit` actions on ONE single screen.
+- **Google Sheet Conditional Color Highlighting:**
+  - `Stock`: Red (`<= 0` empty), Amber (`1–3` low), Green (`> 3` healthy)
+  - `Age`: Red (`<= 15d` critical when moving), Amber (`16–45d`), Green (`>= 90d`)
+  - `P req`: Red (`> 0` reorder now), Amber (`0` borderline), Green (`< 0` sufficient)
+  - `Silai` & `EMB`: Amber pill when pending > 0
+- **Clickable KPI Cards + 1-Click Filter Buttons:** `All`, `Empty (0)`, `Reorder`, and `Pending Work`.
+
+---
+
+## v1.2.0 — 28 December 2026
 ### New Features
 - **Full Real Excel Data Imported (`OM MAVTAR STOCK-NOVEMBER-2026.xlsx`)** via validated bundled seed (`assets/seed/om_mavtar_stock_seed.json`, 358 KB) + `ExcelSeedImportService` auto-load on first launch:
   - **767 SKUs** (2,024 blank rows skipped, 0 negative qty, 0 duplicate SKUs)

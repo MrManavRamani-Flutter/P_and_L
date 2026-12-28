@@ -1,7 +1,7 @@
 name: embroidery_pro
 description: Offline-first Embroidery Production, Profit & Loss (P&L), 4-Tier Safe Backup & Merge, and Google Drive Two-Way Sync software (Windows, macOS, Android, iOS ONLY).
 publish_to: 'none'
-version: 1.2.0+8
+version: 1.2.1+9
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

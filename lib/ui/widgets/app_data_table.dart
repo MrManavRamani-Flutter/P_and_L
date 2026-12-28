@@ -7,20 +7,20 @@ import 'app_buttons.dart';
 import 'app_status_badge.dart';
 import 'app_text_field.dart';
 
-/// Excel-style, range-safe searchable, sortable & paginated data table widget.
+/// Excel-style, compact, range-safe searchable, sortable & paginated data table.
 ///
-/// Guarantees:
+/// Desktop Optimization:
+/// - Compact `columnSpacing` & `horizontalMargin` so ALL columns fit on ONE
+///   Desktop screen with ZERO horizontal scroll.
+/// - Still scrolls safely on narrow mobile phones so NO text is clipped.
 /// - ZERO `RangeError` when filtering/sorting shrinks rows or changes page size.
-/// - Built-in Search bar with 1-click Clear button.
-/// - Built-in Column Sorting (numeric-aware & alphabetical, ascending/descending).
-/// - Built-in Pagination (`10 / 25 / 50 / 100` rows per page).
-/// - Horizontal scroll so NO column or text is ever clipped/ellipsized.
 class AppDataTable extends StatefulWidget {
   final List<String> columns;
   final List<List<Widget>> rows;
   final List<String>? searchTexts;
   final double minWidth;
   final double columnSpacing;
+  final double horizontalMargin;
   final bool enablePagination;
   final bool enableSearch;
   final bool enableSort;
@@ -32,8 +32,9 @@ class AppDataTable extends StatefulWidget {
     required this.columns,
     required this.rows,
     this.searchTexts,
-    this.minWidth = 640,
-    this.columnSpacing = AppSpacing.lg,
+    this.minWidth = 600,
+    this.columnSpacing = 10,
+    this.horizontalMargin = 10,
     this.enablePagination = true,
     this.enableSearch = true,
     this.enableSort = true,
@@ -62,6 +63,9 @@ class AppDataTable extends StatefulWidget {
   static String extractCellText(Widget cell) {
     if (cell is Text && cell.data != null) return cell.data!;
     if (cell is AppStatusBadge) return cell.label;
+    if (cell is Container && cell.child is Text) {
+      return (cell.child as Text).data ?? '';
+    }
     return '';
   }
 
@@ -99,8 +103,8 @@ class _AppDataTableState extends State<AppDataTable> {
   }
 
   int _compareCells(String a, String b) {
-    final cleanA = a.replaceAll(RegExp(r'[,₹$%\sd]'), '').trim();
-    final cleanB = b.replaceAll(RegExp(r'[,₹$%\sd]'), '').trim();
+    final cleanA = a.replaceAll(RegExp(r'[,₹$%\sd—]'), '').trim();
+    final cleanB = b.replaceAll(RegExp(r'[,₹$%\sd—]'), '').trim();
     final numA = double.tryParse(cleanA);
     final numB = double.tryParse(cleanB);
     if (numA != null && numB != null) return numA.compareTo(numB);
@@ -136,10 +140,11 @@ class _AppDataTableState extends State<AppDataTable> {
         : (safePage: 0, start: 0, end: filteredRows.length, totalPages: 1);
 
     final visibleRows = filteredRows.sublist(slice.start, slice.end);
-    final headerStyle = Theme.of(context).textTheme.labelMedium?.copyWith(
-          color: AppColors.textOnPrimary,
-          fontWeight: FontWeight.w700,
-        );
+    const headerStyle = TextStyle(
+      fontSize: 11.5,
+      color: AppColors.textOnPrimary,
+      fontWeight: FontWeight.w700,
+    );
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -149,7 +154,10 @@ class _AppDataTableState extends State<AppDataTable> {
         children: [
           if (widget.enableSearch && widget.rows.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.all(AppSpacing.md),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm + 2,
+              ),
               child: Wrap(
                 spacing: AppSpacing.md,
                 runSpacing: AppSpacing.sm,
@@ -157,11 +165,11 @@ class _AppDataTableState extends State<AppDataTable> {
                 crossAxisAlignment: WrapCrossAlignment.end,
                 children: [
                   ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 360),
+                    constraints: const BoxConstraints(maxWidth: 340),
                     child: AppTextField(
                       controller: _searchCtrl,
                       label: 'Search / Filter Table',
-                      hint: 'Type SKU, design, date, party, status...',
+                      hint: 'Type SKU, date, party, status...',
                       prefixIcon: Icons.search,
                       onChanged: (val) => setState(() {
                         _query = val;
@@ -189,7 +197,7 @@ class _AppDataTableState extends State<AppDataTable> {
                         ),
                       if (widget.enablePagination)
                         SizedBox(
-                          width: 150,
+                          width: 140,
                           child: AppDropdownField<int>(
                             label: 'Rows / Page',
                             value: _rowsPerPage,
@@ -224,81 +232,87 @@ class _AppDataTableState extends State<AppDataTable> {
           else
             LayoutBuilder(
               builder: (context, constraints) {
-                final tableWidth = constraints.maxWidth > widget.minWidth
-                    ? constraints.maxWidth
-                    : widget.minWidth;
+                final availW = constraints.maxWidth;
+                final needsScroll = availW < widget.minWidth;
+                final tableWidth = needsScroll ? widget.minWidth : availW;
+
+                final tableWidget = ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: tableWidth),
+                  child: DataTable(
+                    sortColumnIndex: _sortColumnIndex,
+                    sortAscending: _sortAscending,
+                    headingRowHeight: 40,
+                    headingRowColor:
+                        WidgetStateProperty.all(AppColors.navyPrimary),
+                    dataRowMinHeight: 42,
+                    dataRowMaxHeight: double.infinity,
+                    columnSpacing: widget.columnSpacing,
+                    horizontalMargin: widget.horizontalMargin,
+                    dividerThickness: 0.8,
+                    columns: widget.columns.asMap().entries.map((entry) {
+                      final colIdx = entry.key;
+                      final label = entry.value;
+                      final isSorted = _sortColumnIndex == colIdx;
+                      return DataColumn(
+                        onSort: widget.enableSort
+                            ? (index, asc) => setState(() {
+                                  _sortColumnIndex = index;
+                                  _sortAscending = asc;
+                                  _currentPage = 0;
+                                })
+                            : null,
+                        label: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(label, softWrap: true, style: headerStyle),
+                            if (widget.enableSort && isSorted) ...[
+                              const SizedBox(width: 2),
+                              Icon(
+                                _sortAscending
+                                    ? Icons.arrow_upward
+                                    : Icons.arrow_downward,
+                                size: 13,
+                                color: AppColors.textOnPrimary,
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                    rows: visibleRows.asMap().entries.map((entry) {
+                      final index = entry.key;
+                      final cells = entry.value;
+                      return DataRow(
+                        color: WidgetStateProperty.all(
+                          index.isOdd
+                              ? AppColors.surfaceMuted
+                              : AppColors.surface,
+                        ),
+                        cells: cells
+                            .map(
+                              (cell) => DataCell(
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 4),
+                                  child: DefaultTextStyle.merge(
+                                    style: const TextStyle(fontSize: 12),
+                                    child: cell,
+                                  ),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      );
+                    }).toList(),
+                  ),
+                );
+
+                if (!needsScroll) return tableWidget;
 
                 return Scrollbar(
-                  thumbVisibility: constraints.maxWidth < widget.minWidth,
+                  thumbVisibility: true,
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minWidth: tableWidth),
-                      child: DataTable(
-                        sortColumnIndex: _sortColumnIndex,
-                        sortAscending: _sortAscending,
-                        headingRowColor:
-                            WidgetStateProperty.all(AppColors.navyPrimary),
-                        dataRowMinHeight: 48,
-                        dataRowMaxHeight: double.infinity,
-                        columnSpacing: widget.columnSpacing,
-                        horizontalMargin: AppSpacing.md,
-                        dividerThickness: 1,
-                        columns: widget.columns.asMap().entries.map((entry) {
-                          final colIdx = entry.key;
-                          final label = entry.value;
-                          final isSorted = _sortColumnIndex == colIdx;
-                          return DataColumn(
-                            onSort: widget.enableSort
-                                ? (index, asc) => setState(() {
-                                      _sortColumnIndex = index;
-                                      _sortAscending = asc;
-                                      _currentPage = 0;
-                                    })
-                                : null,
-                            label: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(label, softWrap: true, style: headerStyle),
-                                if (widget.enableSort && isSorted) ...[
-                                  const SizedBox(width: 4),
-                                  Icon(
-                                    _sortAscending
-                                        ? Icons.arrow_upward
-                                        : Icons.arrow_downward,
-                                    size: 14,
-                                    color: AppColors.textOnPrimary,
-                                  ),
-                                ],
-                              ],
-                            ),
-                          );
-                        }).toList(),
-                        rows: visibleRows.asMap().entries.map((entry) {
-                          final index = entry.key;
-                          final cells = entry.value;
-                          return DataRow(
-                            color: WidgetStateProperty.all(
-                              index.isOdd
-                                  ? AppColors.surfaceMuted
-                                  : AppColors.surface,
-                            ),
-                            cells: cells
-                                .map(
-                                  (cell) => DataCell(
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: AppSpacing.sm,
-                                      ),
-                                      child: cell,
-                                    ),
-                                  ),
-                                )
-                                .toList(),
-                          );
-                        }).toList(),
-                      ),
-                    ),
+                    child: tableWidget,
                   ),
                 );
               },
@@ -320,7 +334,7 @@ class _AppDataTableState extends State<AppDataTable> {
                     'Showing ${slice.start + 1}–${slice.end} of ${filteredRows.length}  (Page ${slice.safePage + 1}/${slice.totalPages})',
                     softWrap: true,
                     style: const TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 12,
                       color: AppColors.textSecondary,
                       fontWeight: FontWeight.w500,
                     ),

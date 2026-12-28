@@ -6,8 +6,10 @@ import '../../data/repositories/stock_repository.dart';
 import '../widgets/widgets.dart';
 import 'sku_ledger_screen.dart';
 
-/// Clean, easy-to-read Inventory Master screen (replaces `INVENTORY DATA` + `sku name`).
-/// User only enters SKU & Opening Stock — every formula auto-calculates!
+enum _StockFilter { all, emptyStock, reorder, pendingWork }
+
+/// Clean, compact Inventory Master screen matching the conditional highlighting
+/// of `OM MAVTAR STOCK` Google Sheet — zero horizontal scroll on desktop!
 class InventoryScreen extends StatefulWidget {
   const InventoryScreen({super.key});
 
@@ -19,7 +21,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
   final _repo = StockRepository();
   List<InventorySummaryRow> _rows = [];
   bool _loading = true;
-  bool _reorderOnly = false;
+  _StockFilter _filter = _StockFilter.all;
 
   @override
   void initState() {
@@ -34,6 +36,68 @@ class _InventoryScreenState extends State<InventoryScreen> {
       _rows = data;
       _loading = false;
     });
+  }
+
+  /// Compact colored pill mimicking Google Sheet conditional formatting.
+  Widget _cellPill(String text, Color fg, Color bg, {bool bold = true}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: fg.withValues(alpha: 0.28)),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
+          color: fg,
+        ),
+      ),
+    );
+  }
+
+  Widget _stockCell(int stock) {
+    if (stock <= 0) {
+      return _cellPill('$stock', AppColors.loss, AppColors.lossBg);
+    }
+    if (stock <= 3) {
+      return _cellPill('$stock', AppColors.warning, AppColors.warningBg);
+    }
+    return _cellPill('$stock', AppColors.profit, AppColors.profitBg);
+  }
+
+  Widget _ageCell(int? ageDays, double avgSale) {
+    if (ageDays == null) return const Text('—', style: TextStyle(color: AppColors.textMuted));
+    if (avgSale > 0 && ageDays <= 15) {
+      return _cellPill('${ageDays}d', AppColors.loss, AppColors.lossBg);
+    }
+    if (ageDays <= 45) {
+      return _cellPill('${ageDays}d', AppColors.warning, AppColors.warningBg);
+    }
+    if (ageDays >= 90) {
+      return _cellPill('${ageDays}d', AppColors.profit, AppColors.profitBg);
+    }
+    return Text('${ageDays}d');
+  }
+
+  Widget _pReqCell(double pReq) {
+    final label = pReq.toStringAsFixed(0);
+    if (pReq > 0) {
+      return _cellPill(label, AppColors.loss, AppColors.lossBg);
+    }
+    if (pReq.round() == 0) {
+      return _cellPill('0', AppColors.warning, AppColors.warningBg);
+    }
+    return _cellPill(label, AppColors.profit, AppColors.profitBg);
+  }
+
+  Widget _pendingCell(int qty) {
+    if (qty > 0) {
+      return _cellPill('$qty', AppColors.warning, AppColors.warningBg);
+    }
+    return const Text('0', style: TextStyle(color: AppColors.textMuted));
   }
 
   Future<void> _openSkuDialog([InventorySummaryRow? existing]) async {
@@ -71,11 +135,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   ],
                 ),
                 const SizedBox(height: AppSpacing.sm),
-                AppTextField(
-                  controller: openCtrl,
-                  label: 'Opening Stock',
-                  keyboardType: TextInputType.number,
-                ),
+                AppTextField(controller: openCtrl, label: 'Opening Stock', keyboardType: TextInputType.number),
                 const SizedBox(height: AppSpacing.sm),
                 Row(
                   children: [
@@ -133,6 +193,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
     p26Ctrl.dispose();
   }
 
+  String _compactInr(int paise) {
+    final rupees = paise / 100.0;
+    if (rupees >= 100000) return '₹${(rupees / 100000).toStringAsFixed(2)}L';
+    if (rupees >= 1000) return '₹${rupees.toStringAsFixed(0)}';
+    return '₹${rupees.toStringAsFixed(0)}';
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
@@ -140,21 +207,23 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final totalOffice = _rows.fold<int>(0, (s, r) => s + r.officeInventory);
     final totalSilaiPend = _rows.fold<int>(0, (s, r) => s + r.silaiPending);
     final totalEmbPend = _rows.fold<int>(0, (s, r) => s + r.embPending);
+    final emptyCount = _rows.where((r) => r.officeInventory <= 0).length;
     final reorderCount = _rows.where((r) => r.productionRequirement > 0).length;
-    final visible = _reorderOnly
-        ? _rows.where((r) => r.productionRequirement > 0).toList()
-        : _rows;
+
+    final visible = switch (_filter) {
+      _StockFilter.all => _rows,
+      _StockFilter.emptyStock => _rows.where((r) => r.officeInventory <= 0).toList(),
+      _StockFilter.reorder => _rows.where((r) => r.productionRequirement > 0).toList(),
+      _StockFilter.pendingWork =>
+        _rows.where((r) => r.silaiPending > 0 || r.embPending > 0).toList(),
+    };
 
     return AppPageContainer(
-      title: 'Stock Master (Inventory)',
-      subtitle: 'Auto-calculated from Inward, Sales, Silai & EMB — zero Excel bugs',
+      title: 'Stock Master',
+      subtitle: '${_rows.length} SKUs  •  Red = Empty / Reorder  •  Amber = Low / Pending  •  Green = Healthy',
+      maxWidth: 1600,
       onRefresh: _load,
       actions: [
-        AppSecondaryButton(
-          label: _reorderOnly ? 'Showing Reorder Only' : 'Filter: Reorder Only',
-          icon: Icons.filter_alt_outlined,
-          onPressed: () => setState(() => _reorderOnly = !_reorderOnly),
-        ),
         AppPrimaryButton(
           label: 'Add SKU',
           icon: Icons.add,
@@ -163,108 +232,136 @@ class _InventoryScreenState extends State<InventoryScreen> {
       ],
       children: [
         ResponsiveGrid(
-          minItemWidth: 210,
-          maxColumns: 4,
+          minItemWidth: 195,
+          maxColumns: 5,
           children: [
             SummaryCard(
-              title: 'Office Inventory',
-              value: totalOffice.toString(),
+              title: 'Office Stock',
+              value: '$totalOffice',
               subtitle: '${_rows.length} active SKUs',
-              accentColor: AppColors.navyPrimary,
+              accentColor: AppColors.profit,
+              tintBackground: AppColors.profitBg,
               icon: Icons.inventory_2_outlined,
+              onTap: () => setState(() => _filter = _StockFilter.all),
             ),
             SummaryCard(
-              title: 'Need Reorder (P req > 0)',
-              value: reorderCount.toString(),
-              subtitle: 'Tap Filter to view',
+              title: 'Empty Stock (0)',
+              value: '$emptyCount',
+              subtitle: 'Tap to filter',
+              accentColor: emptyCount > 0 ? AppColors.loss : AppColors.profit,
+              tintBackground: emptyCount > 0 ? AppColors.lossBg : AppColors.profitBg,
+              icon: Icons.error_outline,
+              onTap: () => setState(() => _filter = _StockFilter.emptyStock),
+            ),
+            SummaryCard(
+              title: 'Need Reorder',
+              value: '$reorderCount',
+              subtitle: 'P req > 0 (tap)',
               accentColor: reorderCount > 0 ? AppColors.loss : AppColors.profit,
+              tintBackground: reorderCount > 0 ? AppColors.lossBg : AppColors.profitBg,
               icon: Icons.warning_amber_rounded,
+              onTap: () => setState(() => _filter = _StockFilter.reorder),
             ),
             SummaryCard(
               title: 'Silai Pending',
-              value: totalSilaiPend.toString(),
-              subtitle: 'Across all open lots',
+              value: '$totalSilaiPend',
+              subtitle: 'In progress',
               accentColor: AppColors.warning,
+              tintBackground: AppColors.warningBg,
               icon: Icons.content_cut_outlined,
+              onTap: () => setState(() => _filter = _StockFilter.pendingWork),
             ),
             SummaryCard(
               title: 'EMB Pending',
-              value: totalEmbPend.toString(),
-              subtitle: 'Issued − Received',
-              accentColor: AppColors.slateSecondary,
+              value: '$totalEmbPend',
+              subtitle: 'In progress',
+              accentColor: AppColors.info,
+              tintBackground: AppColors.infoBg,
               icon: Icons.auto_awesome_outlined,
+              onTap: () => setState(() => _filter = _StockFilter.pendingWork),
             ),
           ],
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const SizedBox(height: AppSpacing.md),
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _filterBtn('All (${_rows.length})', _StockFilter.all),
+            _filterBtn('Empty ($emptyCount)', _StockFilter.emptyStock),
+            _filterBtn('Reorder ($reorderCount)', _StockFilter.reorder),
+            _filterBtn('Pending Work', _StockFilter.pendingWork),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
         if (visible.isEmpty)
           AppEmptyState(
-            icon: Icons.inventory_2_outlined,
-            title: _rows.isEmpty ? 'No SKUs Added Yet' : 'No Reorder Required',
+            icon: Icons.check_circle_outline,
+            title: _rows.isEmpty ? 'No SKUs Added Yet' : 'All Clear!',
             message: _rows.isEmpty
-                ? 'Tap "Add SKU" to create your first item. All stock & reorder numbers calculate automatically.'
-                : 'Great! Every SKU currently has sufficient stock + pending pipeline.',
-            action: _rows.isEmpty
-                ? AppPrimaryButton(label: 'Add First SKU', icon: Icons.add, onPressed: () => _openSkuDialog())
-                : null,
+                ? 'Tap "Add SKU" to create your first item.'
+                : 'No SKUs match this alert filter right now.',
           )
         else
           AppDataTable(
-            minWidth: 1050,
+            minWidth: 920,
+            columnSpacing: 8,
+            horizontalMargin: 10,
             columns: const [
               'SKU',
-              'Opening',
-              'Fresh In',
-              'Return In',
-              'Sales',
-              'Office Stock',
-              '30d Sale',
-              'Avg/Day',
-              'Age (Days)',
+              'Open',
+              'Fresh',
+              'Ret',
+              'Sale',
+              'Stock',
+              '30d',
+              'Avg',
+              'Age',
               'Lead',
-              'Silai Pend.',
-              'EMB Pend.',
-              'P req.',
-              'Val 2026',
-              'Ledger / Edit',
+              'Silai',
+              'EMB',
+              'P req',
+              'Val 26',
+              'Act',
             ],
             rows: visible.map((r) {
-              final needOrder = r.productionRequirement > 0;
               return [
-                Text(r.sku.skuCode, style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text(
+                  r.sku.skuCode,
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5),
+                ),
                 Text('${r.sku.openingStock}'),
                 Text('${r.freshInward}'),
                 Text('${r.returnInward}'),
                 Text('${r.currentMonthOutward}'),
-                Text(
-                  '${r.officeInventory}',
-                  style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.navyPrimary),
-                ),
+                _stockCell(r.officeInventory),
                 Text('${r.last30DaysSale}'),
-                Text(r.avgSalePerDay.toStringAsFixed(2)),
-                Text(r.stockAgeDays == null ? '—' : '${r.stockAgeDays}d'),
+                Text(r.avgSalePerDay.toStringAsFixed(1)),
+                _ageCell(r.stockAgeDays, r.avgSalePerDay),
                 Text('${r.leadDays}d'),
-                Text('${r.silaiPending}'),
-                Text('${r.embPending}'),
-                AppStatusBadge(
-                  label: r.productionRequirement.toStringAsFixed(0),
-                  tone: needOrder ? AppStatusTone.danger : AppStatusTone.success,
-                ),
-                Text(MoneyUtils.formatPaise(r.valuation2026Paise)),
+                _pendingCell(r.silaiPending),
+                _pendingCell(r.embPending),
+                _pReqCell(r.productionRequirement),
+                Text(_compactInr(r.valuation2026Paise)),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
-                      tooltip: 'View SKU Ledger',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.menu_book_outlined, size: 19, color: AppColors.slateSecondary),
+                      tooltip: 'SKU Ledger',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                      icon: const Icon(Icons.menu_book_outlined, size: 16, color: AppColors.slateSecondary),
                       onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => SkuLedgerScreen(summary: r),
-                        ),
+                        MaterialPageRoute<void>(builder: (_) => SkuLedgerScreen(summary: r)),
                       ),
                     ),
-                    AppRowActions(onEdit: () => _openSkuDialog(r)),
+                    IconButton(
+                      tooltip: 'Edit SKU',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                      icon: const Icon(Icons.edit_outlined, size: 16, color: AppColors.navyPrimary),
+                      onPressed: () => _openSkuDialog(r),
+                    ),
                   ],
                 ),
               ];
@@ -273,5 +370,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
       ],
     );
   }
-}
 
+  Widget _filterBtn(String label, _StockFilter target) {
+    final active = _filter == target;
+    return active
+        ? AppPrimaryButton(
+            label: label,
+            onPressed: () => setState(() => _filter = target),
+          )
+        : AppSecondaryButton(
+            label: label,
+            onPressed: () => setState(() => _filter = target),
+          );
+  }
+}
