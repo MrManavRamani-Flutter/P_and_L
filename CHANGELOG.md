@@ -4,7 +4,22 @@
 
 ---
 
-## v1.1.1 — 28 December 2026 (Current)
+## v1.2.0 — 28 December 2026 (Current)
+### New Features
+- **Full Real Excel Data Imported (`OM MAVTAR STOCK-NOVEMBER-2026.xlsx`)** via validated bundled seed (`assets/seed/om_mavtar_stock_seed.json`, 358 KB) + `ExcelSeedImportService` auto-load on first launch:
+  - **767 SKUs** (2,024 blank rows skipped, 0 negative qty, 0 duplicate SKUs)
+  - **420 Stock Movements** (`Fresh Inward` + `Return Inward`)
+  - **1,044 Portal Sales** (12 channels)
+  - **178 Silai Programs + 201 Received Lots**
+  - **128 EMB Programs**
+- **Complete SKU Ledger Viewer (`SkuLedgerScreen`):** Click the book icon on any SKU in `Stock` to view its full chronological stock balance, Inward/Sales history, Silai programs, and EMB challans.
+
+### Cleanup
+- Removed 7 unused extra screens (`dashboard_screen.dart`, `production_entry_screen.dart`, `records_screen.dart`, `expenses_screen.dart`, `pnl_screen.dart`, `coming_soon_screen.dart`, `no_data_screen.dart`). Project now contains only clean, working screens.
+
+---
+
+## v1.1.1 — 28 December 2026
 ### New Features
 - **Customizable App / Software Name (`AppBrandingService`)** backed by SQLite `app_settings` — default set to **`OM MAVTAR Stock & P&L`**.
 - **Settings Screen → App / Software Name card:** Change or reset software name anytime; updates LIVE across AppBar, Drawer, Lock Screen & window title without restart.

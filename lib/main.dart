@@ -10,6 +10,7 @@ import 'core/utils/device_info_utils.dart';
 import 'data/database/app_database.dart';
 import 'services/backup/auto_backup_scheduler.dart';
 import 'services/branding/app_branding_service.dart';
+import 'services/import/excel_seed_import_service.dart';
 
 Future<void> main() async {
   await runZonedGuarded<Future<void>>(
@@ -53,6 +54,7 @@ Future<void> main() async {
       try {
         await AppDatabase.instance.open();
         await AppBrandingService.instance.loadSavedName();
+        await ExcelSeedImportService.instance.importIfEmpty();
       } catch (e) {
         debugPrint('Database init warning: $e');
       }

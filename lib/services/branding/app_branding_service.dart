@@ -60,3 +60,4 @@ class AppBrandingService {
 
   Future<void> resetToDefault() => setAppName(defaultAppName);
 }
+

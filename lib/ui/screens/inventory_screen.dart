@@ -4,6 +4,7 @@ import '../../core/theme/theme.dart';
 import '../../core/utils/money_utils.dart';
 import '../../data/repositories/stock_repository.dart';
 import '../widgets/widgets.dart';
+import 'sku_ledger_screen.dart';
 
 /// Clean, easy-to-read Inventory Master screen (replaces `INVENTORY DATA` + `sku name`).
 /// User only enters SKU & Opening Stock — every formula auto-calculates!
@@ -225,7 +226,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
               'EMB Pend.',
               'P req.',
               'Val 2026',
-              'Edit',
+              'Ledger / Edit',
             ],
             rows: visible.map((r) {
               final needOrder = r.productionRequirement > 0;
@@ -250,7 +251,22 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   tone: needOrder ? AppStatusTone.danger : AppStatusTone.success,
                 ),
                 Text(MoneyUtils.formatPaise(r.valuation2026Paise)),
-                AppRowActions(onEdit: () => _openSkuDialog(r)),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'View SKU Ledger',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.menu_book_outlined, size: 19, color: AppColors.slateSecondary),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SkuLedgerScreen(summary: r),
+                        ),
+                      ),
+                    ),
+                    AppRowActions(onEdit: () => _openSkuDialog(r)),
+                  ],
+                ),
               ];
             }).toList(),
           ),
