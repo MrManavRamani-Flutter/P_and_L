@@ -34,6 +34,9 @@ dependencies:
   excel: ^4.0.6
   pdf: ^3.11.1
 
+  # QR Code generator (Windows, macOS, Android, iOS pure Dart)
+  qr_flutter: ^4.1.0
+
   # Window close hook (Windows & macOS auto-backup on exit)
   window_manager: ^0.4.2
 
