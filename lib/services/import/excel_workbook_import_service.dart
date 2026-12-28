@@ -11,6 +11,42 @@ import '../../core/utils/money_utils.dart';
 import '../../data/database/app_database.dart';
 import '../../data/models/models.dart';
 
+enum ImportConflictMode { skipDuplicates, replaceExisting }
+
+class SkuConflictPreview {
+  final String skuCode;
+  final int existingOpening;
+  final int incomingOpening;
+  final double existingPrice26;
+  final double incomingPrice26;
+
+  const SkuConflictPreview({
+    required this.skuCode,
+    required this.existingOpening,
+    required this.incomingOpening,
+    required this.existingPrice26,
+    required this.incomingPrice26,
+  });
+}
+
+class ExcelImportPreview {
+  final String filePath;
+  final String fileName;
+  final int newCount;
+  final int identicalDuplicates;
+  final List<SkuConflictPreview> skuConflicts;
+
+  const ExcelImportPreview({
+    required this.filePath,
+    required this.fileName,
+    required this.newCount,
+    required this.identicalDuplicates,
+    required this.skuConflicts,
+  });
+
+  bool get hasDuplicatesOrConflicts => identicalDuplicates > 0 || skuConflicts.isNotEmpty;
+}
+
 class ExcelImportReport {
   final int skus;
   final int freshInward;
@@ -37,15 +73,11 @@ class ExcelImportReport {
   int get total => skus + freshInward + returnInward + outwardSales + silai + emb;
 }
 
-/// Robust Round-Trip Excel (`.xlsx`) Workbook Importer for `Settings → Restore`.
-///
-/// Guarantees:
-/// - **Smart header detection:** Automatically skips Row 1 `TOTAL` bar in
-///   reference-style `INVENTORY DATA` exports (scans rows 0..4 for `SKU`).
-/// - **Zero duplicate SKUs:** Updates existing SKU UUID instead of duplicating.
-/// - **Preserves Silai received qty:** Creates `LOT 1` in `silai_lots` when
-///   `Total Received > 0`.
-/// - **Safe numeric/date parsing:** Skips blank/corrupt rows and counts them.
+/// Duplicate-Safe Round-Trip Excel (`.xlsx`) Workbook Importer with:
+/// - **Pre-Scan & Conflict Comparison** (Existing vs Incoming side-by-side)
+/// - **3 User Choices:** `Skip Duplicates`, `Replace Existing`, or `Cancel`
+/// - **Smart Header Detection** (auto-skips Row 1 `TOTAL` summary bar)
+/// - **ZERO duplicate rows** across SKUs, Inward, Outward, Silai & EMB!
 class ExcelWorkbookImportService {
   ExcelWorkbookImportService._();
   static final ExcelWorkbookImportService instance = ExcelWorkbookImportService._();
@@ -76,7 +108,6 @@ class ExcelWorkbookImportService {
     return AppDateUtils.toIsoDate(DateTime.now());
   }
 
-  /// Finds the actual header row index (handles Row 1 TOTAL summary bars).
   int _findHeaderRow(List<List<Data?>> rows, String requiredKeyword) {
     final limit = rows.length < 5 ? rows.length : 5;
     for (var i = 0; i < limit; i++) {
@@ -88,7 +119,9 @@ class ExcelWorkbookImportService {
     return 0;
   }
 
-  Future<ExcelImportReport?> pickAndImportExcel() async {
+  /// Step 1: Pick `.xlsx` file & compare every row against live SQLite DB.
+  /// Returns `null` if user cancelled the picker.
+  Future<ExcelImportPreview?> pickAndCompareExcel() async {
     final file = await openFile(
       acceptedTypeGroups: const [
         XTypeGroup(label: 'Excel Workbook', extensions: ['xlsx']),
@@ -99,27 +132,215 @@ class ExcelWorkbookImportService {
     final bytes = await File(file.path).readAsBytes();
     final excel = Excel.decodeBytes(bytes);
     final db = await AppDatabase.instance.database;
+
+    // Load live lookup keys
+    final skuRows = await db.query(SkuItem.tableName, where: 'is_deleted = 0');
+    final skuMap = <String, SkuItem>{
+      for (final r in skuRows) (r[SkuItem.colSkuCode] as String).toUpperCase(): SkuItem.fromMap(r),
+    };
+
+    final movRows = await db.query(StockMovement.tableName, where: 'is_deleted = 0');
+    final movKeys = <String>{
+      for (final r in movRows)
+        '${r['movement_date']}|${(r['sku_code'] as String).toUpperCase()}|${r['movement_type']}|${r['qty']}',
+    };
+
+    final saleRows = await db.query(PortalSale.tableName, where: 'is_deleted = 0');
+    final saleKeys = <String>{
+      for (final r in saleRows)
+        '${r['sale_date']}|${(r['sku_code'] as String).toUpperCase()}|${r['channel']}|${r['qty']}',
+    };
+
+    final silaiRows = await db.query(SilaiProgram.tableName, where: 'is_deleted = 0');
+    final silaiKeys = <String>{
+      for (final r in silaiRows)
+        '${r['pro_date']}|${r['pro_no']}|${(r['sku_code'] as String).toUpperCase()}|${r['qty']}',
+    };
+
+    final embRows = await db.query(EmbProgram.tableName, where: 'is_deleted = 0');
+    final embKeys = <String>{
+      for (final r in embRows)
+        '${r['issue_date']}|${r['issue_challan_no']}|${(r['sku_code'] as String).toUpperCase()}|${r['issue_qty']}',
+    };
+
+    int newCount = 0;
+    int dupCount = 0;
+    final conflicts = <SkuConflictPreview>[];
+
+    for (final entry in excel.tables.entries) {
+      final name = entry.key.trim().toLowerCase();
+      final rows = entry.value.rows;
+      if (rows.length <= 1) continue;
+
+      final headerIdx = _findHeaderRow(rows, 'sku');
+      if (headerIdx + 1 >= rows.length) continue;
+      final headers = rows[headerIdx]
+          .map((c) => (c?.value?.toString() ?? '').trim().toLowerCase())
+          .toList();
+
+      int colOf(List<String> keys) {
+        for (final k in keys) {
+          final idx = headers.indexWhere((h) => h.contains(k));
+          if (idx >= 0) return idx;
+        }
+        return -1;
+      }
+
+      if (name.contains('inventory')) {
+        final iSku = colOf(['sku']);
+        final iOpen = colOf(['opening']);
+        final iP26 = colOf(['2026']);
+        if (iSku < 0) continue;
+        for (var r = headerIdx + 1; r < rows.length; r++) {
+          final sku = _cellStr(rows[r], iSku).toUpperCase();
+          if (sku.isEmpty || sku == 'TOTAL' || sku == 'N') continue;
+          final incomingOpen = _cellInt(rows[r], iOpen);
+          final incomingP26 = _cellDouble(rows[r], iP26);
+          final existing = skuMap[sku];
+          if (existing == null) {
+            newCount++;
+          } else {
+            final existP26 = MoneyUtils.paiseToRupees(existing.price2026Paise);
+            if (existing.openingStock == incomingOpen && (existP26 - incomingP26).abs() < 0.01) {
+              dupCount++;
+            } else {
+              conflicts.add(SkuConflictPreview(
+                skuCode: sku,
+                existingOpening: existing.openingStock,
+                incomingOpening: incomingOpen,
+                existingPrice26: existP26,
+                incomingPrice26: incomingP26,
+              ));
+            }
+          }
+        }
+      } else if (name.contains('fresh inward') || name.contains('return inward')) {
+        final type = name.contains('fresh') ? 'fresh_inward' : 'return_inward';
+        final iDate = colOf(['date']);
+        final iSku = colOf(['sku']);
+        final iQty = colOf(['quantity', 'qty']);
+        if (iSku < 0 || iQty < 0) continue;
+        for (var r = headerIdx + 1; r < rows.length; r++) {
+          final sku = _cellStr(rows[r], iSku).toUpperCase();
+          final qty = _cellInt(rows[r], iQty);
+          if (sku.isEmpty || qty <= 0) continue;
+          final key = '${_normDate(_cellStr(rows[r], iDate))}|$sku|$type|$qty';
+          if (movKeys.contains(key)) {
+            dupCount++;
+          } else {
+            newCount++;
+          }
+        }
+      } else if (name.contains('outward') || name.contains('portal sale')) {
+        final iDate = colOf(['date']);
+        final iSku = colOf(['sku']);
+        final iCh = colOf(['channel']);
+        final iQty = colOf(['quantity', 'qty']);
+        if (iSku < 0 || iQty < 0) continue;
+        for (var r = headerIdx + 1; r < rows.length; r++) {
+          final sku = _cellStr(rows[r], iSku).toUpperCase();
+          final qty = _cellInt(rows[r], iQty);
+          if (sku.isEmpty || qty <= 0) continue;
+          final ch = _cellStr(rows[r], iCh).isEmpty ? 'Offline' : _cellStr(rows[r], iCh);
+          final key = '${_normDate(_cellStr(rows[r], iDate))}|$sku|$ch|$qty';
+          if (saleKeys.contains(key)) {
+            dupCount++;
+          } else {
+            newCount++;
+          }
+        }
+      } else if (name.contains('silai')) {
+        final iProDate = colOf(['pro date']);
+        final iProNo = colOf(['pro no']);
+        final iSku = colOf(['sku']);
+        final iQty = colOf(['given qty', 'qty']);
+        if (iSku < 0 || iQty < 0) continue;
+        for (var r = headerIdx + 1; r < rows.length; r++) {
+          final sku = _cellStr(rows[r], iSku).toUpperCase();
+          final qty = _cellInt(rows[r], iQty);
+          if (sku.isEmpty || qty <= 0) continue;
+          final proNo = _cellStr(rows[r], iProNo).isEmpty ? 'IMP' : _cellStr(rows[r], iProNo);
+          final key = '${_normDate(_cellStr(rows[r], iProDate))}|$proNo|$sku|$qty';
+          if (silaiKeys.contains(key)) {
+            dupCount++;
+          } else {
+            newCount++;
+          }
+        }
+      } else if (name.contains('emb')) {
+        final iDate = colOf(['issue date', 'date']);
+        final iCh = colOf(['challan']);
+        final iSku = colOf(['sku']);
+        final iIssue = colOf(['issue piece', 'issue qty']);
+        if (iSku < 0 || iIssue < 0) continue;
+        for (var r = headerIdx + 1; r < rows.length; r++) {
+          final sku = _cellStr(rows[r], iSku).toUpperCase();
+          final iss = _cellInt(rows[r], iIssue);
+          if (sku.isEmpty || iss <= 0) continue;
+          final ch = _cellStr(rows[r], iCh).isEmpty ? 'CH-IMP' : _cellStr(rows[r], iCh);
+          final key = '${_normDate(_cellStr(rows[r], iDate))}|$ch|$sku|$iss';
+          if (embKeys.contains(key)) {
+            dupCount++;
+          } else {
+            newCount++;
+          }
+        }
+      }
+    }
+
+    return ExcelImportPreview(
+      filePath: file.path,
+      fileName: file.name,
+      newCount: newCount,
+      identicalDuplicates: dupCount,
+      skuConflicts: conflicts,
+    );
+  }
+
+  /// Step 2: Execute import using the user's chosen [ImportConflictMode].
+  Future<ExcelImportReport> executeImport({
+    required String filePath,
+    required String fileName,
+    required ImportConflictMode mode,
+  }) async {
+    final bytes = await File(filePath).readAsBytes();
+    final excel = Excel.decodeBytes(bytes);
+    final db = await AppDatabase.instance.database;
     final now = AppDateUtils.nowIsoUtc();
     final dev = DeviceInfoUtils.deviceId;
 
-    // Preload existing SKU UUID map to avoid duplicates on re-import.
-    final existingSkuRows = await db.query(
-      SkuItem.tableName,
-      columns: [SkuItem.colUuid, SkuItem.colSkuCode],
-    );
+    final existingSkuRows = await db.query(SkuItem.tableName);
     final skuUuidMap = <String, String>{
       for (final r in existingSkuRows)
         (r[SkuItem.colSkuCode] as String).toUpperCase(): r[SkuItem.colUuid] as String,
     };
 
-    int skuCount = 0;
-    int freshCount = 0;
-    int retCount = 0;
-    int saleCount = 0;
-    int silaiCount = 0;
-    int silaiLotCount = 0;
-    int embCount = 0;
-    int skippedCount = 0;
+    final movRows = await db.query(StockMovement.tableName, where: 'is_deleted = 0');
+    final movKeys = <String>{
+      for (final r in movRows)
+        '${r['movement_date']}|${(r['sku_code'] as String).toUpperCase()}|${r['movement_type']}|${r['qty']}',
+    };
+
+    final saleRows = await db.query(PortalSale.tableName, where: 'is_deleted = 0');
+    final saleKeys = <String>{
+      for (final r in saleRows)
+        '${r['sale_date']}|${(r['sku_code'] as String).toUpperCase()}|${r['channel']}|${r['qty']}',
+    };
+
+    final silaiRows = await db.query(SilaiProgram.tableName, where: 'is_deleted = 0');
+    final silaiKeys = <String>{
+      for (final r in silaiRows)
+        '${r['pro_date']}|${r['pro_no']}|${(r['sku_code'] as String).toUpperCase()}|${r['qty']}',
+    };
+
+    final embRows = await db.query(EmbProgram.tableName, where: 'is_deleted = 0');
+    final embKeys = <String>{
+      for (final r in embRows)
+        '${r['issue_date']}|${r['issue_challan_no']}|${(r['sku_code'] as String).toUpperCase()}|${r['issue_qty']}',
+    };
+
+    int skuCount = 0, freshCount = 0, retCount = 0, saleCount = 0;
+    int silaiCount = 0, silaiLotCount = 0, embCount = 0, skippedCount = 0;
 
     await db.transaction((txn) async {
       for (final entry in excel.tables.entries) {
@@ -129,7 +350,6 @@ class ExcelWorkbookImportService {
 
         final headerIdx = _findHeaderRow(rows, 'sku');
         if (headerIdx + 1 >= rows.length) continue;
-
         final headers = rows[headerIdx]
             .map((c) => (c?.value?.toString() ?? '').trim().toLowerCase())
             .toList();
@@ -160,31 +380,34 @@ class ExcelWorkbookImportService {
               continue;
             }
             final existingUuid = skuUuidMap[sku];
+            if (existingUuid != null && mode == ImportConflictMode.skipDuplicates) {
+              skippedCount++;
+              continue;
+            }
             final itemUuid = existingUuid ?? _uuid.v4();
             skuUuidMap[sku] = itemUuid;
-
-            final item = SkuItem(
-              skuUuid: itemUuid,
-              skuCode: sku,
-              openingStock: _cellInt(row, iOpen),
-              fabricLeadDays: _cellInt(row, iFab, fallback: 10),
-              workLeadDays: _cellInt(row, iWork, fallback: 10),
-              silaiLeadDays: _cellInt(row, iSilai, fallback: 10),
-              price2025Paise: MoneyUtils.rupeesToPaise(_cellDouble(row, iP25)),
-              price2026Paise: MoneyUtils.rupeesToPaise(_cellDouble(row, iP26)),
-              deviceId: dev,
-              createdAt: now,
-              updatedAt: now,
-            );
             await txn.insert(
               SkuItem.tableName,
-              item.toMap(),
+              SkuItem(
+                skuUuid: itemUuid,
+                skuCode: sku,
+                openingStock: _cellInt(row, iOpen),
+                fabricLeadDays: _cellInt(row, iFab, fallback: 10),
+                workLeadDays: _cellInt(row, iWork, fallback: 10),
+                silaiLeadDays: _cellInt(row, iSilai, fallback: 10),
+                price2025Paise: MoneyUtils.rupeesToPaise(_cellDouble(row, iP25)),
+                price2026Paise: MoneyUtils.rupeesToPaise(_cellDouble(row, iP26)),
+                deviceId: dev,
+                createdAt: now,
+                updatedAt: now,
+              ).toMap(),
               conflictAlgorithm: ConflictAlgorithm.replace,
             );
             skuCount++;
           }
         } else if (name.contains('fresh inward') || name.contains('return inward')) {
           final isFresh = name.contains('fresh');
+          final type = isFresh ? 'fresh_inward' : 'return_inward';
           final iDate = colOf(['date']);
           final iSku = colOf(['sku']);
           final iQty = colOf(['quantity', 'qty']);
@@ -192,25 +415,33 @@ class ExcelWorkbookImportService {
           if (iSku < 0 || iQty < 0) continue;
 
           for (var r = headerIdx + 1; r < rows.length; r++) {
-            final row = rows[r];
-            final sku = _cellStr(row, iSku).toUpperCase();
-            final qty = _cellInt(row, iQty);
+            final sku = _cellStr(rows[r], iSku).toUpperCase();
+            final qty = _cellInt(rows[r], iQty);
             if (sku.isEmpty || qty <= 0) {
               skippedCount++;
               continue;
             }
-            final m = StockMovement(
-              movementUuid: _uuid.v4(),
-              movementDate: _normDate(_cellStr(row, iDate)),
-              skuCode: sku,
-              movementType: isFresh ? 'fresh_inward' : 'return_inward',
-              qty: qty,
-              notes: _cellStr(row, iNote),
-              deviceId: dev,
-              createdAt: now,
-              updatedAt: now,
+            final dt = _normDate(_cellStr(rows[r], iDate));
+            final key = '$dt|$sku|$type|$qty';
+            if (movKeys.contains(key)) {
+              skippedCount++;
+              continue;
+            }
+            movKeys.add(key);
+            await txn.insert(
+              StockMovement.tableName,
+              StockMovement(
+                movementUuid: _uuid.v4(),
+                movementDate: dt,
+                skuCode: sku,
+                movementType: type,
+                qty: qty,
+                notes: _cellStr(rows[r], iNote),
+                deviceId: dev,
+                createdAt: now,
+                updatedAt: now,
+              ).toMap(),
             );
-            await txn.insert(StockMovement.tableName, m.toMap());
             if (isFresh) {
               freshCount++;
             } else {
@@ -225,24 +456,33 @@ class ExcelWorkbookImportService {
           if (iSku < 0 || iQty < 0) continue;
 
           for (var r = headerIdx + 1; r < rows.length; r++) {
-            final row = rows[r];
-            final sku = _cellStr(row, iSku).toUpperCase();
-            final qty = _cellInt(row, iQty);
+            final sku = _cellStr(rows[r], iSku).toUpperCase();
+            final qty = _cellInt(rows[r], iQty);
             if (sku.isEmpty || qty <= 0) {
               skippedCount++;
               continue;
             }
-            final s = PortalSale(
-              saleUuid: _uuid.v4(),
-              saleDate: _normDate(_cellStr(row, iDate)),
-              skuCode: sku,
-              channel: _cellStr(row, iCh).isEmpty ? 'Offline' : _cellStr(row, iCh),
-              qty: qty,
-              deviceId: dev,
-              createdAt: now,
-              updatedAt: now,
+            final dt = _normDate(_cellStr(rows[r], iDate));
+            final ch = _cellStr(rows[r], iCh).isEmpty ? 'Offline' : _cellStr(rows[r], iCh);
+            final key = '$dt|$sku|$ch|$qty';
+            if (saleKeys.contains(key)) {
+              skippedCount++;
+              continue;
+            }
+            saleKeys.add(key);
+            await txn.insert(
+              PortalSale.tableName,
+              PortalSale(
+                saleUuid: _uuid.v4(),
+                saleDate: dt,
+                skuCode: sku,
+                channel: ch,
+                qty: qty,
+                deviceId: dev,
+                createdAt: now,
+                updatedAt: now,
+              ).toMap(),
             );
-            await txn.insert(PortalSale.tableName, s.toMap());
             saleCount++;
           }
         } else if (name.contains('silai')) {
@@ -269,27 +509,36 @@ class ExcelWorkbookImportService {
               continue;
             }
             final proD = _normDate(_cellStr(row, iProDate));
+            final proNo = _cellStr(row, iProNo).isEmpty ? 'IMP' : _cellStr(row, iProNo);
+            final key = '$proD|$proNo|$sku|$qty';
+            if (silaiKeys.contains(key)) {
+              skippedCount++;
+              continue;
+            }
+            silaiKeys.add(key);
+
             final silaiId = _uuid.v4();
-            final pItem = SilaiProgram(
-              silaiUuid: silaiId,
-              proDate: proD,
-              proNo: _cellStr(row, iProNo).isEmpty ? 'IMP' : _cellStr(row, iProNo),
-              partyName: _cellStr(row, iParty).isEmpty ? 'Party' : _cellStr(row, iParty),
-              priority: _cellStr(row, iPrio).isEmpty ? 'Medium' : _cellStr(row, iPrio),
-              timelineDays: _cellInt(row, iTime, fallback: 7),
-              skuCode: sku,
-              givenDate: iGivenDate >= 0 ? _normDate(_cellStr(row, iGivenDate)) : proD,
-              qty: qty,
-              repairingQty: _cellInt(row, iRep),
-              notes: _cellStr(row, iNotes),
-              deviceId: dev,
-              createdAt: now,
-              updatedAt: now,
+            await txn.insert(
+              SilaiProgram.tableName,
+              SilaiProgram(
+                silaiUuid: silaiId,
+                proDate: proD,
+                proNo: proNo,
+                partyName: _cellStr(row, iParty).isEmpty ? 'Party' : _cellStr(row, iParty),
+                priority: _cellStr(row, iPrio).isEmpty ? 'Medium' : _cellStr(row, iPrio),
+                timelineDays: _cellInt(row, iTime, fallback: 7),
+                skuCode: sku,
+                givenDate: iGivenDate >= 0 ? _normDate(_cellStr(row, iGivenDate)) : proD,
+                qty: qty,
+                repairingQty: _cellInt(row, iRep),
+                notes: _cellStr(row, iNotes),
+                deviceId: dev,
+                createdAt: now,
+                updatedAt: now,
+              ).toMap(),
             );
-            await txn.insert(SilaiProgram.tableName, pItem.toMap());
             silaiCount++;
 
-            // Restore received quantity as LOT 1 so pending stays accurate!
             final recvQty = _cellInt(row, iRecv);
             if (recvQty > 0) {
               final lotDate = iLastLotDate >= 0 && _cellStr(row, iLastLotDate).isNotEmpty
@@ -331,24 +580,35 @@ class ExcelWorkbookImportService {
               skippedCount++;
               continue;
             }
+            final dt = _normDate(_cellStr(row, iDate));
+            final ch = _cellStr(row, iCh).isEmpty ? 'CH-IMP' : _cellStr(row, iCh);
+            final key = '$dt|$ch|$sku|$iss';
+            if (embKeys.contains(key)) {
+              skippedCount++;
+              continue;
+            }
+            embKeys.add(key);
+
             final recv = _cellInt(row, iRecv);
-            final eItem = EmbProgram(
-              embUuid: _uuid.v4(),
-              issueChallanNo: _cellStr(row, iCh).isEmpty ? 'CH-IMP' : _cellStr(row, iCh),
-              poNo: _cellStr(row, iPo),
-              issueDate: _normDate(_cellStr(row, iDate)),
-              skuCode: sku,
-              colour: _cellStr(row, iCol),
-              part: _cellStr(row, iPart).isEmpty ? 'SUIT' : _cellStr(row, iPart),
-              issueQty: iss,
-              receivedQty: recv,
-              status: (iss - recv) <= 0 ? 'DONE' : 'PENDING',
-              remark: _cellStr(row, iRem),
-              deviceId: dev,
-              createdAt: now,
-              updatedAt: now,
+            await txn.insert(
+              EmbProgram.tableName,
+              EmbProgram(
+                embUuid: _uuid.v4(),
+                issueChallanNo: ch,
+                poNo: _cellStr(row, iPo),
+                issueDate: dt,
+                skuCode: sku,
+                colour: _cellStr(row, iCol),
+                part: _cellStr(row, iPart).isEmpty ? 'SUIT' : _cellStr(row, iPart),
+                issueQty: iss,
+                receivedQty: recv,
+                status: (iss - recv) <= 0 ? 'DONE' : 'PENDING',
+                remark: _cellStr(row, iRem),
+                deviceId: dev,
+                createdAt: now,
+                updatedAt: now,
+              ).toMap(),
             );
-            await txn.insert(EmbProgram.tableName, eItem.toMap());
             embCount++;
           }
         }
@@ -364,7 +624,7 @@ class ExcelWorkbookImportService {
       silaiLots: silaiLotCount,
       emb: embCount,
       skipped: skippedCount,
-      fileName: file.name,
+      fileName: fileName,
     );
   }
 }

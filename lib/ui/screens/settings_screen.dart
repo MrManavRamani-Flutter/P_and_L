@@ -188,25 +188,128 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _importExcelWorkbook() async {
     setState(() => _importing = true);
     try {
-      final report = await ExcelWorkbookImportService.instance.pickAndImportExcel();
+      final preview = await ExcelWorkbookImportService.instance.pickAndCompareExcel();
       if (!mounted) return;
-      if (report == null) {
+      if (preview == null) {
         setState(() => _importing = false);
         return;
       }
+
+      ImportConflictMode chosenMode = ImportConflictMode.skipDuplicates;
+      if (preview.hasDuplicatesOrConflicts) {
+        setState(() => _importing = false);
+        final decision = await _showImportCompareDialog(preview);
+        if (decision == null || !mounted) return; // User chose Cancel (Add Nothing).
+        chosenMode = decision;
+        setState(() => _importing = true);
+      }
+
+      final report = await ExcelWorkbookImportService.instance.executeImport(
+        filePath: preview.filePath,
+        fileName: preview.fileName,
+        mode: chosenMode,
+      );
+      if (!mounted) return;
       setState(() {
         _lastImport = report;
         _importing = false;
       });
       AppSnackbar.success(
         context,
-        'Imported ${report.total} rows from ${report.fileName}!',
+        'Imported ${report.total} new/updated rows (${report.skipped} duplicates skipped)!',
       );
     } catch (e) {
       if (!mounted) return;
       setState(() => _importing = false);
       AppSnackbar.error(context, 'Excel import failed: $e');
     }
+  }
+
+  Future<ImportConflictMode?> _showImportCompareDialog(ExcelImportPreview preview) {
+    final sample = preview.skuConflicts.take(12).toList();
+    return showDialog<ImportConflictMode>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Duplicate / Same Data Check — ${preview.fileName}'),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AppInfoBanner(
+                  title: 'Comparison Result',
+                  message:
+                      'New Rows: ${preview.newCount}  •  Exact Same Duplicates: ${preview.identicalDuplicates}  •  Different Data Conflicts: ${preview.skuConflicts.length}',
+                  tone: preview.skuConflicts.isNotEmpty
+                      ? AppStatusTone.warning
+                      : AppStatusTone.info,
+                  icon: Icons.compare_arrows_outlined,
+                ),
+                if (sample.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  const Text(
+                    'Existing (App) vs Incoming (Excel) Differences:',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  ...sample.map((c) => Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Theme.of(ctx).dividerColor),
+                          borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: Text(c.skuCode, style: const TextStyle(fontWeight: FontWeight.w700)),
+                            ),
+                            Expanded(
+                              flex: 3,
+                              child: Text('App: Open ${c.existingOpening} • ₹${c.existingPrice26.toStringAsFixed(0)}'),
+                            ),
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                'Excel: Open ${c.incomingOpening} • ₹${c.incomingPrice26.toStringAsFixed(0)}',
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )),
+                  if (preview.skuConflicts.length > sample.length)
+                    Text('...and ${preview.skuConflicts.length - sample.length} more conflicts.'),
+                ],
+                const SizedBox(height: AppSpacing.md),
+                const Text(
+                  'Choose how to handle existing data:',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          AppSecondaryButton(
+            label: 'Cancel (Add Nothing)',
+            onPressed: () => Navigator.of(ctx).pop(null),
+          ),
+          AppPrimaryButton(
+            label: 'Keep Existing (Add New Only)',
+            onPressed: () => Navigator.of(ctx).pop(ImportConflictMode.skipDuplicates),
+          ),
+          if (preview.skuConflicts.isNotEmpty)
+            AppDangerButton(
+              label: 'Replace Existing',
+              onPressed: () => Navigator.of(ctx).pop(ImportConflictMode.replaceExisting),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _restoreDbBackup() async {
