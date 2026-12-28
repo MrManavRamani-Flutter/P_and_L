@@ -39,55 +39,60 @@ class SummaryCard extends StatelessWidget {
         : (tintBackground ?? accentColor.withValues(alpha: 0.10));
 
     final cardBody = Padding(
-      padding: const EdgeInsets.all(AppSpacing.lg),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md + 2,
+        vertical: AppSpacing.md,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                padding: const EdgeInsets.all(AppSpacing.sm),
+                padding: const EdgeInsets.all(7),
                 decoration: BoxDecoration(
                   color: badgeBg,
                   borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
                 ),
                 child: Icon(icon, color: accentColor, size: 18),
               ),
-              const SizedBox(width: AppSpacing.sm),
+              const SizedBox(width: AppSpacing.sm + 2),
               Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    title,
-                    softWrap: true,
-                    style: textTheme.labelMedium?.copyWith(
-                      color: secondary,
-                      height: 1.3,
-                    ),
+                child: Text(
+                  title,
+                  softWrap: true,
+                  style: textTheme.labelMedium?.copyWith(
+                    color: secondary,
+                    fontWeight: FontWeight.w600,
+                    height: 1.25,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: AppSpacing.md),
+          const SizedBox(height: AppSpacing.sm + 4),
           Text(
             value,
             softWrap: true,
             style: textTheme.headlineMedium?.copyWith(
               color: accentColor,
               fontWeight: FontWeight.w700,
-              fontSize: 21,
-              height: 1.25,
+              fontSize: 22,
+              height: 1.2,
             ),
           ),
           if (subtitle != null && subtitle!.isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.xs),
+            const SizedBox(height: 6),
             Text(
               subtitle!,
               softWrap: true,
-              style: textTheme.bodySmall?.copyWith(color: muted),
+              style: textTheme.bodySmall?.copyWith(
+                color: muted,
+                fontSize: 12,
+                height: 1.35,
+              ),
             ),
           ],
         ],

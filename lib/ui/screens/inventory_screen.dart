@@ -205,10 +205,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
     if (_loading) return const Center(child: CircularProgressIndicator());
 
     final totalOffice = _rows.fold<int>(0, (s, r) => s + r.officeInventory);
+    final totalValuation26 = _rows.fold<int>(0, (s, r) => s + r.valuation2026Paise);
     final totalSilaiPend = _rows.fold<int>(0, (s, r) => s + r.silaiPending);
+    final totalSilaiGiven = _rows.fold<int>(0, (s, r) => s + r.totalSilaiProgram);
     final totalEmbPend = _rows.fold<int>(0, (s, r) => s + r.embPending);
+    final totalEmbIssued = _rows.fold<int>(0, (s, r) => s + r.totalEmbProgram);
     final emptyCount = _rows.where((r) => r.officeInventory <= 0).length;
-    final reorderCount = _rows.where((r) => r.productionRequirement > 0).length;
+    final lowCount = _rows.where((r) => r.officeInventory > 0 && r.officeInventory <= 3).length;
+    final reorderRows = _rows.where((r) => r.productionRequirement > 0);
+    final reorderCount = reorderRows.length;
+    final reorderTotalPcs = reorderRows.fold<double>(0, (s, r) => s + r.productionRequirement).ceil();
+    final emptyPct = _rows.isEmpty ? 0.0 : (emptyCount / _rows.length) * 100;
 
     final silaiPendCount = _rows.where((r) => r.silaiPending > 0).length;
     final embPendCount = _rows.where((r) => r.embPending > 0).length;
@@ -235,13 +242,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
       ],
       children: [
         ResponsiveGrid(
-          minItemWidth: 195,
+          minItemWidth: 205,
           maxColumns: 5,
           children: [
             SummaryCard(
               title: 'Office Stock',
-              value: '$totalOffice',
-              subtitle: '${_rows.length} active SKUs',
+              value: '$totalOffice pcs',
+              subtitle: '${_rows.length} SKUs • Val ${_compactInr(totalValuation26)}',
               accentColor: AppColors.profit,
               tintBackground: AppColors.profitBg,
               icon: Icons.inventory_2_outlined,
@@ -249,8 +256,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
             ),
             SummaryCard(
               title: 'Empty Stock (0)',
-              value: '$emptyCount',
-              subtitle: 'Tap to filter',
+              value: '$emptyCount SKUs',
+              subtitle: '${emptyPct.toStringAsFixed(1)}% empty • Low (1–3): $lowCount SKUs',
               accentColor: emptyCount > 0 ? AppColors.loss : AppColors.profit,
               tintBackground: emptyCount > 0 ? AppColors.lossBg : AppColors.profitBg,
               icon: Icons.error_outline,
@@ -258,8 +265,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
             ),
             SummaryCard(
               title: 'Need Reorder',
-              value: '$reorderCount',
-              subtitle: 'P req > 0 (tap)',
+              value: '$reorderCount SKUs',
+              subtitle: 'Total Req: +$reorderTotalPcs pcs (P req > 0)',
               accentColor: reorderCount > 0 ? AppColors.loss : AppColors.profit,
               tintBackground: reorderCount > 0 ? AppColors.lossBg : AppColors.profitBg,
               icon: Icons.warning_amber_rounded,
@@ -267,8 +274,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
             ),
             SummaryCard(
               title: 'Silai Pending',
-              value: '$totalSilaiPend',
-              subtitle: '$silaiPendCount SKUs (tap)',
+              value: '$totalSilaiPend pcs',
+              subtitle: '$silaiPendCount SKUs • Given: $totalSilaiGiven pcs',
               accentColor: AppColors.warning,
               tintBackground: AppColors.warningBg,
               icon: Icons.content_cut_outlined,
@@ -276,8 +283,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
             ),
             SummaryCard(
               title: 'EMB Pending',
-              value: '$totalEmbPend',
-              subtitle: '$embPendCount SKUs (tap)',
+              value: '$totalEmbPend pcs',
+              subtitle: '$embPendCount SKUs • Issued: $totalEmbIssued pcs',
               accentColor: AppColors.info,
               tintBackground: AppColors.infoBg,
               icon: Icons.auto_awesome_outlined,
