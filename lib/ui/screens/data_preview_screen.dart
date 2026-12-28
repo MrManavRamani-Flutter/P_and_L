@@ -1,21 +1,34 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_colors.dart';
-import '../../core/theme/app_spacing.dart';
+import '../../core/theme/theme.dart';
 import '../../core/utils/date_utils.dart';
+import '../../core/utils/inventory_formulas.dart';
 import '../../core/utils/money_utils.dart';
-import '../../data/repositories/expense_repository.dart';
-import '../../data/repositories/pnl_repository.dart';
-import '../../data/repositories/production_repository.dart';
+import '../../data/models/models.dart';
+import '../../data/repositories/stock_repository.dart';
 import '../../services/export/report_export_service.dart';
 import '../widgets/widgets.dart';
 
-enum PreviewFormat { excel, csv, pdf }
+enum ExportSheetOption {
+  allWorkbook,
+  inventoryData,
+  freshInward,
+  returnInward,
+  outwardSales,
+  silaiProgram,
+  embProgram,
+}
 
-enum PreviewDataset { production, expenses, pnl }
+enum ExportDatePreset { allTime, thisMonth, last30Days, custom }
 
-/// Dedicated PDF, Excel (.xlsx), and CSV Viewer / Preview Screen.
-/// Uses 100% customizable responsive widgets with zero text clipping.
+/// Excel-only Viewer & Export Screen mirroring the EXACT reference workbook
+/// (`OM MAVTAR STOCK-NOVEMBER-2026.xlsx`) with full filters for:
+/// - INVENTORY DATA
+/// - Fresh Inward
+/// - Return Inward
+/// - Outward (Portal Sales — 12 channels)
+/// - silai program
+/// - emb
 class DataPreviewScreen extends StatefulWidget {
   const DataPreviewScreen({super.key});
 
@@ -24,260 +37,638 @@ class DataPreviewScreen extends StatefulWidget {
 }
 
 class _DataPreviewScreenState extends State<DataPreviewScreen> {
-  final _prodRepo = ProductionRepository();
-  final _expRepo = ExpenseRepository();
-  final _pnlRepo = PnlRepository();
+  final _repo = StockRepository();
+  final _searchCtrl = TextEditingController();
 
-  PreviewDataset _dataset = PreviewDataset.production;
-  PreviewFormat _format = PreviewFormat.excel;
+  ExportSheetOption _selectedSheet = ExportSheetOption.allWorkbook;
+  ExportDatePreset _datePreset = ExportDatePreset.allTime;
+  DateTime? _customStart;
+  DateTime? _customEnd;
+  String _channelFilter = 'All';
+  String _statusFilter = 'All';
+  String _searchQuery = '';
 
-  List<String> _headers = [];
-  List<List<String>> _rows = [];
-  String _periodLabel = '';
+  List<InventorySummaryRow> _inventory = [];
+  List<StockMovement> _freshInwards = [];
+  List<StockMovement> _returnInwards = [];
+  List<PortalSale> _outwardSales = [];
+  List<SilaiProgramSummary> _silai = [];
+  List<EmbProgram> _emb = [];
+
   bool _loading = true;
   bool _exporting = false;
 
   @override
   void initState() {
     super.initState();
-    _loadData();
+    _loadAll();
   }
 
-  Future<void> _loadData() async {
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  ({String? startIso, String? endIso, String label}) _activeDateRange() {
+    final now = DateTime.now();
+    return switch (_datePreset) {
+      ExportDatePreset.allTime => (
+          startIso: null,
+          endIso: null,
+          label: 'All Time',
+        ),
+      ExportDatePreset.thisMonth => () {
+          final r = AppDateUtils.monthRange(now);
+          return (startIso: r.startIso, endIso: r.endIso, label: r.key);
+        }(),
+      ExportDatePreset.last30Days => (
+          startIso: AppDateUtils.toIsoDate(now.subtract(const Duration(days: 29))),
+          endIso: AppDateUtils.toIsoDate(now),
+          label: 'Last 30 Days',
+        ),
+      ExportDatePreset.custom => () {
+          final s = _customStart ?? now.subtract(const Duration(days: 29));
+          final e = _customEnd ?? now;
+          final sIso = AppDateUtils.toIsoDate(s);
+          final eIso = AppDateUtils.toIsoDate(e);
+          return (startIso: sIso, endIso: eIso, label: '$sIso to $eIso');
+        }(),
+    };
+  }
+
+  Future<void> _loadAll() async {
     setState(() => _loading = true);
-    final range = AppDateUtils.monthRange(DateTime.now());
-    _periodLabel = range.key;
+    final range = _activeDateRange();
 
-    if (_dataset == PreviewDataset.production) {
-      final entries = await _prodRepo.getByDateRange(range.startIso, range.endIso);
-      _headers = ['No.', 'Date', 'Design No.', 'Type', 'Total Stitch', 'Heads', 'Final Amount', 'Status'];
-      _rows = entries.asMap().entries.map((e) {
-        final item = e.value;
-        return [
-          '${e.key + 1}',
-          item.entryDate,
-          item.designNo,
-          item.entryType.toUpperCase(),
-          item.totalStitch.toString(),
-          item.heads.toString(),
-          MoneyUtils.formatPaise(item.netRevenuePaise),
-          item.paymentStatus.toUpperCase(),
-        ];
-      }).toList();
-    } else if (_dataset == PreviewDataset.expenses) {
-      final cats = await _expRepo.getCategories();
-      final catMap = {
-        for (final c in cats) c['category_uuid'] as String: c['name'] as String,
-      };
-      final expenses = await _expRepo.getByDateRange(range.startIso, range.endIso);
-      _headers = ['Date', 'Category', 'Vendor', 'Bill No.', 'Mode', 'Amount', 'Status'];
-      _rows = expenses
-          .map((x) => [
-                x.expenseDate,
-                catMap[x.categoryUuid] ?? 'General',
-                (x.vendorName?.isNotEmpty ?? false) ? x.vendorName! : '—',
-                (x.billNo?.isNotEmpty ?? false) ? x.billNo! : '—',
-                x.paymentMode.toUpperCase(),
-                MoneyUtils.formatPaise(x.amountPaise),
-                x.paymentStatus.toUpperCase(),
-              ])
-          .toList();
-    } else {
-      final pnl = await _pnlRepo.computePnl(
-        label: range.key,
-        startIso: range.startIso,
-        endIso: range.endIso,
-      );
-      _headers = ['P&L Line Item', 'Amount'];
-      _rows = [
-        ['Production Income', MoneyUtils.formatPaise(pnl.productionIncomePaise)],
-        ['Other Income', MoneyUtils.formatPaise(pnl.otherIncomePaise)],
-        ['Discounts (−)', MoneyUtils.formatPaise(-pnl.discountsPaise)],
-        ['Rejections (−)', MoneyUtils.formatPaise(-pnl.rejectionsPaise)],
-        ['Gross Revenue', MoneyUtils.formatPaise(pnl.grossRevenuePaise)],
-        ['Direct Expenses (−)', MoneyUtils.formatPaise(-pnl.directExpensesPaise)],
-        ['Gross Profit', MoneyUtils.formatPaise(pnl.grossProfitPaise)],
-        ['Fixed / Overhead (−)', MoneyUtils.formatPaise(-pnl.fixedExpensesPaise)],
-        ['Misc Expenses (−)', MoneyUtils.formatPaise(-pnl.miscExpensesPaise)],
-        [
-          pnl.isProfitable ? 'NET PROFIT' : 'NET LOSS',
-          MoneyUtils.formatPaise(pnl.netProfitPaise),
-        ],
-      ];
-    }
+    final inv = await _repo.getInventoryDashboard();
+    final fresh = await _repo.getMovementsForExport(
+      movementType: 'fresh_inward',
+      startIso: range.startIso,
+      endIso: range.endIso,
+    );
+    final ret = await _repo.getMovementsForExport(
+      movementType: 'return_inward',
+      startIso: range.startIso,
+      endIso: range.endIso,
+    );
+    final sales = await _repo.getSalesForExport(
+      channel: _channelFilter == 'All' ? null : _channelFilter,
+      startIso: range.startIso,
+      endIso: range.endIso,
+    );
+    final silai = await _repo.getSilaiSummaries();
+    final emb = await _repo.getEmbPrograms();
 
-    if (mounted) setState(() => _loading = false);
+    if (!mounted) return;
+    setState(() {
+      _inventory = inv;
+      _freshInwards = fresh;
+      _returnInwards = ret;
+      _outwardSales = sales;
+      _silai = silai;
+      _emb = emb;
+      _loading = false;
+    });
   }
 
-  String get _datasetTitle => switch (_dataset) {
-        PreviewDataset.production => 'Production Report',
-        PreviewDataset.expenses => 'Expense Report',
-        PreviewDataset.pnl => 'Profit & Loss Statement',
-      };
+  bool _matchesQuery(Iterable<String> fields) {
+    final q = _searchQuery.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return fields.any((f) => f.toLowerCase().contains(q));
+  }
 
-  String get _datasetSlug => switch (_dataset) {
-        PreviewDataset.production => 'production_report',
-        PreviewDataset.expenses => 'expense_report',
-        PreviewDataset.pnl => 'pnl_statement',
-      };
+  bool _dateInRange(String isoDate) {
+    final r = _activeDateRange();
+    if (r.startIso == null || r.endIso == null) return true;
+    return isoDate.compareTo(r.startIso!) >= 0 && isoDate.compareTo(r.endIso!) <= 0;
+  }
 
-  Future<void> _exportCurrent() async {
-    if (_rows.isEmpty) {
-      AppSnackbar.warning(context, 'No data available to export.');
+  ExcelSheetData _buildInventorySheet() {
+    final filtered = _inventory.where((r) {
+      final matchesQ = _matchesQuery([r.sku.skuCode, r.sku.styleCode, r.sku.size]);
+      if (!matchesQ) return false;
+      return switch (_statusFilter) {
+        'Empty Stock' => r.officeInventory <= 0,
+        'Need Reorder' => r.productionRequirement > 0,
+        'Silai Pending' => r.silaiPending > 0,
+        'EMB Pending' => r.embPending > 0,
+        _ => true,
+      };
+    }).toList();
+
+    return ExcelSheetData(
+      sheetName: 'INVENTORY DATA',
+      headers: const [
+        'SKU',
+        'Opening Stock',
+        'Fresh Inward',
+        'Return Inward',
+        'Outward Sale',
+        'Office Inventory',
+        'Last Month Sale',
+        'Current Month Sale',
+        'Last 30 Days Sale',
+        'Avg Sale / Day',
+        'Stock Age',
+        'Lead Days',
+        'Production Req.',
+        'Fabric Lead Days',
+        'Work Lead Days',
+        'Silai Lead Days',
+        'Silai Pending',
+        'Total Silai Program',
+        'EMB Pending',
+        'Total EMB Program',
+        'Price 2025',
+        'Price 2026',
+        'Valuation 2026',
+      ],
+      rows: filtered
+          .map((r) => [
+                r.sku.skuCode,
+                '${r.sku.openingStock}',
+                '${r.freshInward}',
+                '${r.returnInward}',
+                '${r.currentMonthOutward}',
+                '${r.officeInventory}',
+                '${r.lastMonthSale}',
+                '${r.currentMonthOutward}',
+                '${r.last30DaysSale}',
+                r.avgSalePerDay.toStringAsFixed(2),
+                r.stockAgeDays?.toString() ?? '',
+                '${r.leadDays}',
+                r.productionRequirement.toStringAsFixed(2),
+                '${r.sku.fabricLeadDays}',
+                '${r.sku.workLeadDays}',
+                '${r.sku.silaiLeadDays}',
+                '${r.silaiPending}',
+                '${r.totalSilaiProgram}',
+                '${r.embPending}',
+                '${r.totalEmbProgram}',
+                MoneyUtils.paiseToRupees(r.sku.price2025Paise).toStringAsFixed(2),
+                MoneyUtils.paiseToRupees(r.sku.price2026Paise).toStringAsFixed(2),
+                MoneyUtils.paiseToRupees(r.valuation2026Paise).toStringAsFixed(2),
+              ])
+          .toList(),
+    );
+  }
+
+  ExcelSheetData _buildMovementSheet({
+    required String sheetName,
+    required List<StockMovement> items,
+  }) {
+    final filtered = items
+        .where((m) => _matchesQuery([m.movementDate, m.skuCode, m.notes ?? '']))
+        .toList();
+    return ExcelSheetData(
+      sheetName: sheetName,
+      headers: const ['Date', 'SKU', 'Quantity', 'Notes'],
+      rows: filtered
+          .map((m) => [
+                m.movementDate,
+                m.skuCode,
+                '${m.qty}',
+                m.notes ?? '',
+              ])
+          .toList(),
+    );
+  }
+
+  ExcelSheetData _buildOutwardSheet() {
+    final filtered = _outwardSales
+        .where((s) => _matchesQuery([s.saleDate, s.skuCode, s.channel]))
+        .toList();
+    return ExcelSheetData(
+      sheetName: 'Outward Portal Sales',
+      headers: const ['Sale Date', 'SKU', 'Sales Channel', 'Quantity'],
+      rows: filtered
+          .map((s) => [s.saleDate, s.skuCode, s.channel, '${s.qty}'])
+          .toList(),
+    );
+  }
+
+  ExcelSheetData _buildSilaiSheet() {
+    final filtered = _silai.where((s) {
+      if (!_dateInRange(s.program.proDate)) return false;
+      final qOk = _matchesQuery([
+        s.program.proDate,
+        s.program.proNo,
+        s.program.partyName,
+        s.program.skuCode,
+        s.program.priority,
+        s.program.notes ?? '',
+      ]);
+      if (!qOk) return false;
+      return switch (_statusFilter) {
+        'Pending' => s.pendingQty > 0,
+        'Completed' => s.pendingQty <= 0,
+        _ => true,
+      };
+    }).toList();
+
+    return ExcelSheetData(
+      sheetName: 'silai program',
+      headers: const [
+        'PRO Date',
+        'PRO No.',
+        'Party Name',
+        'Priority',
+        'Timeline Days',
+        'SKU',
+        'Given Qty',
+        'Total Received',
+        'Lots Count',
+        'Pending Qty',
+        'Notes / Remark',
+      ],
+      rows: filtered
+          .map((s) => [
+                s.program.proDate,
+                s.program.proNo,
+                s.program.partyName,
+                s.program.priority,
+                '${s.program.timelineDays}',
+                s.program.skuCode,
+                '${s.program.qty}',
+                '${s.totalReceived}',
+                '${s.lots.length}',
+                '${s.pendingQty}',
+                s.program.notes ?? '',
+              ])
+          .toList(),
+    );
+  }
+
+  ExcelSheetData _buildEmbSheet() {
+    final filtered = _emb.where((e) {
+      if (!_dateInRange(e.issueDate)) return false;
+      final qOk = _matchesQuery([
+        e.issueDate,
+        e.issueChallanNo,
+        e.poNo,
+        e.skuCode,
+        e.colour,
+        e.part,
+        e.status,
+        e.remark ?? '',
+      ]);
+      if (!qOk) return false;
+      return switch (_statusFilter) {
+        'Pending' => e.pendingQty > 0,
+        'Done' => e.pendingQty <= 0,
+        _ => true,
+      };
+    }).toList();
+
+    return ExcelSheetData(
+      sheetName: 'emb',
+      headers: const [
+        'Issue Date',
+        'Challan No.',
+        'PO No.',
+        'SKU',
+        'Colour',
+        'Part',
+        'Issue Piece',
+        'Received Piece',
+        'Pending Piece',
+        'Days',
+        'Status',
+        'Remark',
+      ],
+      rows: filtered.map((e) {
+        final dt = DateTime.tryParse(e.issueDate) ?? DateTime.now();
+        final days = InventoryFormulas.exactDaysElapsed(dt);
+        return [
+          e.issueDate,
+          e.issueChallanNo,
+          e.poNo,
+          e.skuCode,
+          e.colour,
+          e.part,
+          '${e.issueQty}',
+          '${e.receivedQty}',
+          '${e.pendingQty}',
+          '$days',
+          e.status,
+          e.remark ?? '',
+        ];
+      }).toList(),
+    );
+  }
+
+  List<ExcelSheetData> _buildSelectedSheets() {
+    final inv = _buildInventorySheet();
+    final fresh = _buildMovementSheet(
+      sheetName: 'Fresh Inward',
+      items: _freshInwards,
+    );
+    final ret = _buildMovementSheet(
+      sheetName: 'Return Inward',
+      items: _returnInwards,
+    );
+    final out = _buildOutwardSheet();
+    final silai = _buildSilaiSheet();
+    final emb = _buildEmbSheet();
+
+    return switch (_selectedSheet) {
+      ExportSheetOption.allWorkbook => [inv, fresh, ret, out, silai, emb],
+      ExportSheetOption.inventoryData => [inv],
+      ExportSheetOption.freshInward => [fresh],
+      ExportSheetOption.returnInward => [ret],
+      ExportSheetOption.outwardSales => [out],
+      ExportSheetOption.silaiProgram => [silai],
+      ExportSheetOption.embProgram => [emb],
+    };
+  }
+
+  Future<void> _pickCustomDateRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year + 2),
+      initialDateRange: DateTimeRange(
+        start: _customStart ?? now.subtract(const Duration(days: 29)),
+        end: _customEnd ?? now,
+      ),
+    );
+    if (picked == null) return;
+    setState(() {
+      _datePreset = ExportDatePreset.custom;
+      _customStart = picked.start;
+      _customEnd = picked.end;
+    });
+    await _loadAll();
+  }
+
+  Future<void> _exportExcel() async {
+    final sheets = _buildSelectedSheets();
+    final totalRows = sheets.fold<int>(0, (s, x) => s + x.rows.length);
+    if (totalRows == 0) {
+      AppSnackbar.warning(context, 'No matching rows to export. Adjust filters.');
       return;
     }
+
     setState(() => _exporting = true);
     try {
-      final svc = ReportExportService.instance;
-      final file = switch (_format) {
-        PreviewFormat.excel => await svc.exportExcel(
-            baseName: _datasetSlug,
-            sheetName: _datasetTitle,
-            headers: _headers,
-            rows: _rows,
-          ),
-        PreviewFormat.csv => await svc.exportCsv(
-            baseName: _datasetSlug,
-            headers: _headers,
-            rows: _rows,
-          ),
-        PreviewFormat.pdf => await svc.exportPdf(
-            baseName: _datasetSlug,
-            title: '$_datasetTitle ($_periodLabel)',
-            subtitle: 'Generated by Embroidery Production Pro • Offline-First Verified Data',
-            headers: _headers,
-            rows: _rows,
-          ),
+      final baseName = switch (_selectedSheet) {
+        ExportSheetOption.allWorkbook => 'OM_MAVTAR_STOCK_WORKBOOK',
+        ExportSheetOption.inventoryData => 'INVENTORY_DATA',
+        ExportSheetOption.freshInward => 'FRESH_INWARD',
+        ExportSheetOption.returnInward => 'RETURN_INWARD',
+        ExportSheetOption.outwardSales => 'OUTWARD_PORTAL_SALES',
+        ExportSheetOption.silaiProgram => 'SILAI_PROGRAM',
+        ExportSheetOption.embProgram => 'EMB_PROGRAM',
       };
+      final file = await ReportExportService.instance.exportMultiSheetExcel(
+        baseName: baseName,
+        sheets: sheets,
+      );
       if (!mounted) return;
-      AppSnackbar.success(context, 'Saved: ${file.path}');
+      AppSnackbar.success(
+        context,
+        'Excel exported (${sheets.length} sheet${sheets.length > 1 ? 's' : ''}, $totalRows rows): ${file.path}',
+      );
     } catch (e) {
       if (!mounted) return;
-      AppSnackbar.error(context, 'Export failed: $e');
+      AppSnackbar.error(context, 'Excel export failed: $e');
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
   }
 
+  List<String> _statusOptionsForSheet() {
+    return switch (_selectedSheet) {
+      ExportSheetOption.inventoryData => const [
+          'All',
+          'Empty Stock',
+          'Need Reorder',
+          'Silai Pending',
+          'EMB Pending',
+        ],
+      ExportSheetOption.silaiProgram => const ['All', 'Pending', 'Completed'],
+      ExportSheetOption.embProgram => const ['All', 'Pending', 'Done'],
+      _ => const ['All'],
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
+    final sheets = _buildSelectedSheets();
+    final previewSheet = sheets.first;
+    final totalRows = sheets.fold<int>(0, (s, x) => s + x.rows.length);
+    final range = _activeDateRange();
+    final statusOptions = _statusOptionsForSheet();
+    final safeStatus = statusOptions.contains(_statusFilter) ? _statusFilter : 'All';
+
     return AppPageContainer(
-      title: 'PDF / Excel / CSV Viewer',
-      subtitle: 'Preview and export live data cleanly • Period: $_periodLabel',
-      onRefresh: _loadData,
+      title: 'Excel Export & Viewer',
+      subtitle: 'Reference workbook format (.xlsx) • Filtered Inward, Outward, Stock, Silai & EMB',
+      maxWidth: 1600,
+      onRefresh: _loadAll,
       actions: [
         AppStatusBadge(
-          label: '${_rows.length} rows',
+          label: _selectedSheet == ExportSheetOption.allWorkbook
+              ? '6 Sheets • $totalRows rows'
+              : '${previewSheet.rows.length} rows',
           tone: AppStatusTone.info,
-          icon: Icons.table_rows_outlined,
+          icon: Icons.table_view_outlined,
         ),
         AppPrimaryButton(
-          label: 'Export ${_format.name.toUpperCase()}',
+          label: _selectedSheet == ExportSheetOption.allWorkbook
+              ? 'Export Complete Excel'
+              : 'Export Sheet (.xlsx)',
           icon: Icons.download_outlined,
           isLoading: _exporting,
-          onPressed: _exportCurrent,
+          onPressed: _exportExcel,
         ),
       ],
       children: [
         AppSectionCard(
-          title: 'Choose Dataset & Preview Format',
-          icon: Icons.preview_outlined,
-          child: ResponsiveGrid(
-            minItemWidth: 240,
-            maxColumns: 2,
+          title: 'Excel Sheet & Filter Settings',
+          subtitle: 'Jo filters yahan select karenge, wahi exact filtered data Excel mein export hoga',
+          icon: Icons.filter_alt_outlined,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AppDropdownField<PreviewDataset>(
-                label: 'Report Data',
-                value: _dataset,
-                items: const [
-                  DropdownMenuItem(value: PreviewDataset.production, child: Text('Production Entries')),
-                  DropdownMenuItem(value: PreviewDataset.expenses, child: Text('Expenses')),
-                  DropdownMenuItem(value: PreviewDataset.pnl, child: Text('Profit & Loss (P&L)')),
+              ResponsiveGrid(
+                minItemWidth: 220,
+                maxColumns: 3,
+                children: [
+                  AppDropdownField<ExportSheetOption>(
+                    label: 'Excel Sheet',
+                    value: _selectedSheet,
+                    items: const [
+                      DropdownMenuItem(
+                        value: ExportSheetOption.allWorkbook,
+                        child: Text('Complete Workbook (All 6 Sheets)'),
+                      ),
+                      DropdownMenuItem(
+                        value: ExportSheetOption.inventoryData,
+                        child: Text('INVENTORY DATA'),
+                      ),
+                      DropdownMenuItem(
+                        value: ExportSheetOption.freshInward,
+                        child: Text('Fresh Inward'),
+                      ),
+                      DropdownMenuItem(
+                        value: ExportSheetOption.returnInward,
+                        child: Text('Return Inward'),
+                      ),
+                      DropdownMenuItem(
+                        value: ExportSheetOption.outwardSales,
+                        child: Text('Outward (Portal Sales)'),
+                      ),
+                      DropdownMenuItem(
+                        value: ExportSheetOption.silaiProgram,
+                        child: Text('silai program'),
+                      ),
+                      DropdownMenuItem(
+                        value: ExportSheetOption.embProgram,
+                        child: Text('emb'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setState(() {
+                        _selectedSheet = v;
+                        _statusFilter = 'All';
+                      });
+                    },
+                  ),
+                  AppDropdownField<ExportDatePreset>(
+                    label: 'Date Filter (${range.label})',
+                    value: _datePreset,
+                    items: const [
+                      DropdownMenuItem(
+                        value: ExportDatePreset.allTime,
+                        child: Text('All Time'),
+                      ),
+                      DropdownMenuItem(
+                        value: ExportDatePreset.thisMonth,
+                        child: Text('This Month'),
+                      ),
+                      DropdownMenuItem(
+                        value: ExportDatePreset.last30Days,
+                        child: Text('Last 30 Days'),
+                      ),
+                      DropdownMenuItem(
+                        value: ExportDatePreset.custom,
+                        child: Text('Custom Range...'),
+                      ),
+                    ],
+                    onChanged: (v) async {
+                      if (v == null) return;
+                      if (v == ExportDatePreset.custom) {
+                        await _pickCustomDateRange();
+                      } else {
+                        setState(() => _datePreset = v);
+                        await _loadAll();
+                      }
+                    },
+                  ),
+                  AppTextField(
+                    controller: _searchCtrl,
+                    label: 'Search Filter (SKU / Party / Notes)',
+                    hint: 'e.g. 10021, Amazon, Radhe...',
+                    prefixIcon: Icons.search,
+                    onChanged: (v) => setState(() => _searchQuery = v),
+                  ),
                 ],
-                onChanged: (v) {
-                  if (v == null) return;
-                  setState(() => _dataset = v);
-                  _loadData();
-                },
               ),
-              AppDropdownField<PreviewFormat>(
-                label: 'Viewer Format',
-                value: _format,
-                items: const [
-                  DropdownMenuItem(value: PreviewFormat.excel, child: Text('Excel (.xlsx) Grid View')),
-                  DropdownMenuItem(value: PreviewFormat.csv, child: Text('CSV Raw Text Preview')),
-                  DropdownMenuItem(value: PreviewFormat.pdf, child: Text('PDF A4 Page Preview')),
-                ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _format = v);
-                },
-              ),
+              if (_selectedSheet == ExportSheetOption.outwardSales ||
+                  _selectedSheet == ExportSheetOption.allWorkbook ||
+                  statusOptions.length > 1) ...[
+                const SizedBox(height: AppSpacing.md),
+                ResponsiveGrid(
+                  minItemWidth: 220,
+                  maxColumns: 2,
+                  children: [
+                    if (_selectedSheet == ExportSheetOption.outwardSales ||
+                        _selectedSheet == ExportSheetOption.allWorkbook)
+                      AppDropdownField<String>(
+                        label: 'Outward Sales Channel',
+                        value: _channelFilter,
+                        items: [
+                          const DropdownMenuItem(value: 'All', child: Text('All 12 Channels')),
+                          ...InventoryFormulas.salesChannels.map(
+                            (c) => DropdownMenuItem(value: c, child: Text(c)),
+                          ),
+                        ],
+                        onChanged: (v) async {
+                          if (v == null) return;
+                          setState(() => _channelFilter = v);
+                          await _loadAll();
+                        },
+                      ),
+                    if (statusOptions.length > 1)
+                      AppDropdownField<String>(
+                        label: 'Status Filter',
+                        value: safeStatus,
+                        items: statusOptions
+                            .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setState(() => _statusFilter = v);
+                        },
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
         const SizedBox(height: AppSpacing.lg),
         if (_loading)
           const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()))
-        else if (_rows.isEmpty)
-          const AppEmptyState(
-            icon: Icons.description_outlined,
-            title: 'No Data To Preview',
-            message: 'Add entries in Entry or Expenses tab, then come back here to preview & export PDF, Excel, or CSV.',
-          )
-        else
-          _buildPreviewBody(),
+        else ...[
+          if (_selectedSheet == ExportSheetOption.allWorkbook) ...[
+            ResponsiveGrid(
+              minItemWidth: 180,
+              maxColumns: 6,
+              children: sheets.map((s) {
+                return SummaryCard(
+                  title: s.sheetName,
+                  value: '${s.rows.length}',
+                  subtitle: '${s.headers.length} columns',
+                  accentColor: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF93C5FD)
+                      : AppColors.navyPrimary,
+                  icon: Icons.description_outlined,
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+          ],
+          if (previewSheet.rows.isEmpty)
+            const AppEmptyState(
+              icon: Icons.table_rows_outlined,
+              title: 'No Matching Rows',
+              message: 'No data matches your current date, search, channel, or status filter.',
+            )
+          else
+            AppSectionCard(
+              title: 'Preview: ${previewSheet.sheetName} (${previewSheet.rows.length} rows)',
+              subtitle: _selectedSheet == ExportSheetOption.allWorkbook
+                  ? 'Showing sheet 1 preview. Export button includes ALL 6 filtered sheets.'
+                  : 'Exact data ready to export as formatted .xlsx',
+              icon: Icons.preview_outlined,
+              child: AppDataTable(
+                minWidth: previewSheet.headers.length > 10 ? 1180 : 760,
+                columnSpacing: 14,
+                horizontalMargin: 12,
+                columns: previewSheet.headers
+                    .map((h) => h.replaceFirst(' ', '\n'))
+                    .toList(),
+                rows: previewSheet.rows
+                    .map((r) => r.map((cell) => Text(cell.isEmpty ? '—' : cell)).toList())
+                    .toList(),
+              ),
+            ),
+        ],
       ],
     );
   }
-
-  Widget _buildPreviewBody() {
-    if (_format == PreviewFormat.excel) {
-      return AppDataTable(
-        columns: _headers,
-        rows: _rows
-            .map((r) => r.map((cell) => Text(cell, softWrap: true)).toList())
-            .toList(),
-      );
-    }
-
-    if (_format == PreviewFormat.csv) {
-      final csvText = ReportExportService.instance.buildCsvContent(
-        headers: _headers,
-        rows: _rows,
-      );
-      return AppSectionCard(
-        title: 'CSV Raw Preview (RFC-4180)',
-        subtitle: 'Selectable text ready to export as .csv',
-        icon: Icons.code_outlined,
-        backgroundColor: AppColors.surfaceMuted,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: SelectableText(
-            csvText,
-            style: const TextStyle(
-              fontFamily: 'Courier',
-              fontSize: 13,
-              height: 1.5,
-              color: AppColors.textPrimary,
-            ),
-          ),
-        ),
-      );
-    }
-
-    // Styled A4 PDF Print Preview Card
-    return AppSectionCard(
-      title: '$_datasetTitle — PDF Page Preview (A4 Landscape)',
-      subtitle: 'Embroidery Production Pro • Period: $_periodLabel',
-      icon: Icons.picture_as_pdf_outlined,
-      borderColor: AppColors.navyPrimary,
-      child: AppDataTable(
-        columns: _headers,
-        rows: _rows
-            .map((r) => r.map((cell) => Text(cell, softWrap: true)).toList())
-            .toList(),
-      ),
-    );
-  }
 }
-

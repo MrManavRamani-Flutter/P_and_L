@@ -303,17 +303,77 @@ class StockRepository {
     await db.insert(PortalSale.tableName, s.toMap());
   }
 
-  Future<List<StockMovement>> getRecentMovements() async {
+  Future<List<StockMovement>> getRecentMovements({int? limit = 200}) async {
     final db = await AppDatabase.instance.database;
-    final rows = await db.query(StockMovement.tableName,
-        where: 'is_deleted = 0', orderBy: 'movement_date DESC, created_at DESC', limit: 200);
+    final rows = await db.query(
+      StockMovement.tableName,
+      where: 'is_deleted = 0',
+      orderBy: 'movement_date DESC, created_at DESC',
+      limit: limit,
+    );
     return rows.map(StockMovement.fromMap).toList();
   }
 
-  Future<List<PortalSale>> getRecentSales() async {
+  Future<List<PortalSale>> getRecentSales({int? limit = 200}) async {
     final db = await AppDatabase.instance.database;
-    final rows = await db.query(PortalSale.tableName,
-        where: 'is_deleted = 0', orderBy: 'sale_date DESC, created_at DESC', limit: 200);
+    final rows = await db.query(
+      PortalSale.tableName,
+      where: 'is_deleted = 0',
+      orderBy: 'sale_date DESC, created_at DESC',
+      limit: limit,
+    );
+    return rows.map(PortalSale.fromMap).toList();
+  }
+
+  /// Fetches ALL active movements within an optional ISO date range (for full Excel export).
+  Future<List<StockMovement>> getMovementsForExport({
+    String? movementType,
+    String? startIso,
+    String? endIso,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final where = <String>['is_deleted = 0'];
+    final args = <Object?>[];
+    if (movementType != null) {
+      where.add('movement_type = ?');
+      args.add(movementType);
+    }
+    if (startIso != null && endIso != null) {
+      where.add('movement_date BETWEEN ? AND ?');
+      args.addAll([startIso, endIso]);
+    }
+    final rows = await db.query(
+      StockMovement.tableName,
+      where: where.join(' AND '),
+      whereArgs: args,
+      orderBy: 'movement_date DESC, sku_code ASC',
+    );
+    return rows.map(StockMovement.fromMap).toList();
+  }
+
+  /// Fetches ALL active portal sales (Outward) within an optional date range & channel.
+  Future<List<PortalSale>> getSalesForExport({
+    String? channel,
+    String? startIso,
+    String? endIso,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final where = <String>['is_deleted = 0'];
+    final args = <Object?>[];
+    if (channel != null && channel.isNotEmpty) {
+      where.add('channel = ?');
+      args.add(channel);
+    }
+    if (startIso != null && endIso != null) {
+      where.add('sale_date BETWEEN ? AND ?');
+      args.addAll([startIso, endIso]);
+    }
+    final rows = await db.query(
+      PortalSale.tableName,
+      where: where.join(' AND '),
+      whereArgs: args,
+      orderBy: 'sale_date DESC, sku_code ASC',
+    );
     return rows.map(PortalSale.fromMap).toList();
   }
 

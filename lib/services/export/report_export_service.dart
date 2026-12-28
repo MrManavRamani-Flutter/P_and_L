@@ -8,6 +8,19 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/utils/date_utils.dart';
 
+/// Represents a single worksheet inside an exported Excel (.xlsx) workbook.
+class ExcelSheetData {
+  final String sheetName;
+  final List<String> headers;
+  final List<List<String>> rows;
+
+  const ExcelSheetData({
+    required this.sheetName,
+    required this.headers,
+    required this.rows,
+  });
+}
+
 /// Cross-platform pure-Dart export service for Excel (.xlsx), CSV (.csv),
 /// and PDF (.pdf) reports. Works on Windows, macOS, Android, and iOS.
 class ReportExportService {
@@ -77,6 +90,86 @@ class ReportExportService {
     final bytes = excel.encode();
     if (bytes == null) {
       throw StateError('Failed to encode Excel (.xlsx) workbook.');
+    }
+    final dir = await _exportDir();
+    final ts = AppDateUtils.toFileTimestamp(DateTime.now());
+    final file = File(p.join(dir.path, '${baseName}_$ts.xlsx'));
+    return file.writeAsBytes(bytes);
+  }
+
+  /// Exports one OR multiple sheets into a single formatted `.xlsx` workbook
+  /// mirroring the exact reference Google Sheet (`OM MAVTAR STOCK`).
+  /// - Navy header row with bold white text
+  /// - Auto-typed integer/double cells so Excel SUM/filters work immediately
+  /// - Clean 31-character safe Excel sheet names
+  Future<File> exportMultiSheetExcel({
+    required String baseName,
+    required List<ExcelSheetData> sheets,
+  }) async {
+    if (sheets.isEmpty) {
+      throw ArgumentError('At least one sheet is required for Excel export.');
+    }
+
+    final excel = Excel.createExcel();
+    final defaultSheet = excel.getDefaultSheet();
+    final headerStyle = CellStyle(
+      bold: true,
+      backgroundColorHex: ExcelColor.fromHexString('#17365D'),
+      fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+    );
+
+    String safeSheetName(String raw) {
+      final cleaned = raw.replaceAll(RegExp(r'[:\\/?*\[\]]'), ' ').trim();
+      return cleaned.length > 31 ? cleaned.substring(0, 31) : cleaned;
+    }
+
+    CellValue toCellValue(String raw) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) return TextCellValue('');
+      final asInt = int.tryParse(trimmed);
+      if (asInt != null && trimmed == asInt.toString()) {
+        return IntCellValue(asInt);
+      }
+      final asDouble = double.tryParse(trimmed);
+      if (asDouble != null && !trimmed.contains('-') && !trimmed.contains('/')) {
+        return DoubleCellValue(asDouble);
+      }
+      return TextCellValue(raw);
+    }
+
+    for (var i = 0; i < sheets.length; i++) {
+      final spec = sheets[i];
+      final targetName = safeSheetName(spec.sheetName);
+      if (i == 0 && defaultSheet != null && defaultSheet != targetName) {
+        excel.rename(defaultSheet, targetName);
+      }
+      final sheet = excel[targetName];
+
+      // Header row (styled Navy + bold white)
+      for (var c = 0; c < spec.headers.length; c++) {
+        final cell = sheet.cell(
+          CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0),
+        );
+        cell.value = TextCellValue(spec.headers[c]);
+        cell.cellStyle = headerStyle;
+      }
+
+      // Data rows (typed numbers so Excel formulas & filters work properly)
+      for (var r = 0; r < spec.rows.length; r++) {
+        final row = spec.rows[r];
+        for (var c = 0; c < row.length; c++) {
+          sheet
+              .cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r + 1))
+              .value = toCellValue(row[c]);
+        }
+      }
+    }
+
+    final bytes = excel.encode();
+    if (bytes == null) {
+      throw StateError('Failed to encode multi-sheet Excel (.xlsx) workbook.');
     }
     final dir = await _exportDir();
     final ts = AppDateUtils.toFileTimestamp(DateTime.now());
