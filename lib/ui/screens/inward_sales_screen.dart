@@ -5,6 +5,7 @@ import '../../core/theme/theme.dart';
 import '../../core/utils/inventory_formulas.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/stock_repository.dart';
+import '../../services/export/qr_download_service.dart';
 import '../widgets/widgets.dart';
 
 /// Unified Inward & Daily Sales screen with:
@@ -115,10 +116,32 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
     final modeLabel = switch (_mode) {
       'fresh_inward' => 'Fresh Inward',
       'return_inward' => 'Return Inward',
-      _ => 'Portal Sale ($_channel)',
+      _ => 'Outward Sale ($_channel)',
     };
     AppSnackbar.success(context, '✓ +$qty $modeLabel saved for $sku! Stock auto-updated.');
     _skuFocusNode.requestFocus();
+  }
+
+  Future<void> _downloadQrPng(String skuCode) async {
+    try {
+      final file = await QrDownloadService.instance.downloadQrPng(skuCode);
+      if (!mounted) return;
+      AppSnackbar.success(context, 'QR PNG saved: ${file.path}');
+    } catch (e) {
+      if (!mounted) return;
+      AppSnackbar.error(context, 'Could not save QR PNG: $e');
+    }
+  }
+
+  Future<void> _downloadQrPdf(String skuCode) async {
+    try {
+      final file = await QrDownloadService.instance.downloadQrPdf(skuCode);
+      if (!mounted) return;
+      AppSnackbar.success(context, 'QR PDF label saved: ${file.path}');
+    } catch (e) {
+      if (!mounted) return;
+      AppSnackbar.error(context, 'Could not save QR PDF: $e');
+    }
   }
 
   void _showLargeQrDialog(String skuCode) {
@@ -152,7 +175,7 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
             ),
             const SizedBox(height: AppSpacing.xs),
             const Text(
-              'Scan this QR on any piece to auto-add Inward / Sale.',
+              'Scan this QR on any piece to auto-add Inward or Outward Sale.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12),
             ),
@@ -160,7 +183,17 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
         ),
         actions: [
           AppSecondaryButton(
-            label: 'Use For Inward',
+            label: 'PNG',
+            icon: Icons.image_outlined,
+            onPressed: () => _downloadQrPng(code),
+          ),
+          AppSecondaryButton(
+            label: 'PDF',
+            icon: Icons.picture_as_pdf_outlined,
+            onPressed: () => _downloadQrPdf(code),
+          ),
+          AppSecondaryButton(
+            label: 'Use For Scan',
             icon: Icons.qr_code_scanner,
             onPressed: () {
               setState(() {
@@ -187,7 +220,7 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
 
     return AppSectionCard(
       title: 'Piece QR Code Preview',
-      subtitle: 'Har piece par ye QR scan karte hi instant inward ho jaayega',
+      subtitle: 'Inward & Outward dono mein scan + download available',
       icon: Icons.qr_code_2_outlined,
       child: Column(
         children: [
@@ -195,7 +228,7 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 28),
               child: Text(
-                'SKU enter karein ya table se koi SKU select karein QR dekhne ke liye.',
+                'SKU enter karein ya table se koi SKU select karein QR dekhne / download karne ke liye.',
                 textAlign: TextAlign.center,
               ),
             )
@@ -223,10 +256,27 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
             ),
             const SizedBox(height: AppSpacing.sm),
-            AppSecondaryButton(
-              label: 'Zoom / Full QR',
-              icon: Icons.fullscreen,
-              onPressed: () => _showLargeQrDialog(previewCode),
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              alignment: WrapAlignment.center,
+              children: [
+                AppSecondaryButton(
+                  label: 'PNG',
+                  icon: Icons.image_outlined,
+                  onPressed: () => _downloadQrPng(previewCode),
+                ),
+                AppSecondaryButton(
+                  label: 'PDF',
+                  icon: Icons.picture_as_pdf_outlined,
+                  onPressed: () => _downloadQrPdf(previewCode),
+                ),
+                AppSecondaryButton(
+                  label: 'Zoom',
+                  icon: Icons.fullscreen,
+                  onPressed: () => _showLargeQrDialog(previewCode),
+                ),
+              ],
             ),
           ],
         ],
@@ -257,7 +307,7 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
                 items: const [
                   DropdownMenuItem(value: 'fresh_inward', child: Text('Fresh Inward (QR Scan)')),
                   DropdownMenuItem(value: 'return_inward', child: Text('Return Inward (QR Scan)')),
-                  DropdownMenuItem(value: 'portal_sale', child: Text('Daily Portal Sale')),
+                  DropdownMenuItem(value: 'portal_sale', child: Text('Outward — Portal Sale (QR Scan)')),
                 ],
                 onChanged: (v) => setState(() => _mode = v ?? 'fresh_inward'),
               ),
