@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/strings/strings.dart';
 import '../../core/theme/theme.dart';
+import '../../services/branding/app_branding_service.dart';
 import 'backup_sync_screen.dart';
 import 'data_preview_screen.dart';
 import 'emb_screen.dart';
@@ -103,11 +104,14 @@ class _HomeShellState extends State<HomeShell> {
               ),
             ),
             const SizedBox(width: AppSpacing.sm),
-            const Flexible(
-              child: Text(
-                AppStrings.appName,
-                softWrap: true,
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+            Flexible(
+              child: ValueListenableBuilder<String>(
+                valueListenable: AppBrandingService.instance.appNameNotifier,
+                builder: (context, appName, _) => Text(
+                  appName,
+                  softWrap: true,
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                ),
               ),
             ),
           ],
@@ -163,29 +167,32 @@ class _HomeShellState extends State<HomeShell> {
               child: ListView(
                 padding: EdgeInsets.zero,
                 children: [
-                  const DrawerHeader(
-                    decoration: BoxDecoration(color: AppColors.navyPrimary),
+                  DrawerHeader(
+                    decoration: const BoxDecoration(color: AppColors.navyPrimary),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
-                        Icon(
+                        const Icon(
                           Icons.inventory_2_outlined,
                           color: AppColors.textOnPrimary,
                           size: 30,
                         ),
-                        SizedBox(height: AppSpacing.sm),
-                        Text(
-                          AppStrings.appName,
-                          softWrap: true,
-                          style: TextStyle(
-                            color: AppColors.textOnPrimary,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
+                        const SizedBox(height: AppSpacing.sm),
+                        ValueListenableBuilder<String>(
+                          valueListenable: AppBrandingService.instance.appNameNotifier,
+                          builder: (context, appName, _) => Text(
+                            appName,
+                            softWrap: true,
+                            style: const TextStyle(
+                              color: AppColors.textOnPrimary,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
-                        SizedBox(height: AppSpacing.xs),
-                        Text(
+                        const SizedBox(height: AppSpacing.xs),
+                        const Text(
                           AppStrings.appTagline,
                           softWrap: true,
                           style: TextStyle(

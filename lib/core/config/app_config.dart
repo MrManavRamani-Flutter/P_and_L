@@ -1,6 +1,6 @@
 /// Core application defaults (matches Document Version 2.1).
 class AppConfig {
-  static const String appName = 'Embroidery Production Pro';
+  static const String appName = 'OM MAVTAR Stock & P&L';
   static const String appVersion = '1.0.0';
 
   /// Only 4 platforms are allowed in this project:

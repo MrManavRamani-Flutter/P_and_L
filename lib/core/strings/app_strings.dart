@@ -2,7 +2,7 @@
 class AppStrings {
   AppStrings._();
 
-  static const String appName = 'Embroidery Production Pro';
+  static const String appName = 'OM MAVTAR Stock & P&L';
   static const String appTagline = 'Offline-First Production, P&L & Google Drive Sync';
 
   // Navigation Tabs

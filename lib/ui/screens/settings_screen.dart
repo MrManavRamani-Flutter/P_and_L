@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_spacing.dart';
+import '../../services/branding/app_branding_service.dart';
 import '../../services/security/app_lock_service.dart';
 import '../widgets/widgets.dart';
 
@@ -19,6 +20,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  final _appNameCtrl = TextEditingController();
   final _pinCtrl = TextEditingController();
   final _questionCtrl = TextEditingController(text: 'What is your factory city name?');
   final _answerCtrl = TextEditingController();
@@ -31,11 +33,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _appNameCtrl.text = AppBrandingService.instance.currentAppName;
     _load();
   }
 
   @override
   void dispose() {
+    _appNameCtrl.dispose();
     _pinCtrl.dispose();
     _questionCtrl.dispose();
     _answerCtrl.dispose();
@@ -52,6 +56,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _lockEnabled = enabled;
       _hasPin = hasPin;
     });
+  }
+
+  Future<void> _saveAppName() async {
+    final name = _appNameCtrl.text.trim();
+    if (name.isEmpty) {
+      AppSnackbar.warning(context, 'App name cannot be empty.');
+      return;
+    }
+    await AppBrandingService.instance.setAppName(name);
+    if (!mounted) return;
+    AppSnackbar.success(context, 'Software name updated to "$name"!');
+  }
+
+  Future<void> _resetAppName() async {
+    await AppBrandingService.instance.resetToDefault();
+    _appNameCtrl.text = AppBrandingService.instance.currentAppName;
+    if (!mounted) return;
+    AppSnackbar.info(context, 'Software name reset to default.');
   }
 
   Future<void> _setupLock() async {
@@ -137,6 +159,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
       ],
       children: [
+        AppSectionCard(
+          title: 'App / Software Name',
+          subtitle: 'Customize the software name — updates immediately everywhere',
+          icon: Icons.badge_outlined,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AppTextField(
+                controller: _appNameCtrl,
+                label: 'Display Name',
+                hint: 'e.g. OM MAVTAR Stock & P&L',
+                prefixIcon: Icons.storefront_outlined,
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                children: [
+                  AppPrimaryButton(
+                    label: 'Save Name',
+                    icon: Icons.save_outlined,
+                    onPressed: _saveAppName,
+                  ),
+                  AppSecondaryButton(
+                    label: 'Reset Default',
+                    icon: Icons.restart_alt,
+                    onPressed: _resetAppName,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
         AppSectionCard(
           title: 'App Lock Control',
           subtitle: 'When ON, login screen appears every time the app is reopened',

@@ -9,6 +9,7 @@ import 'core/theme/theme.dart';
 import 'core/utils/device_info_utils.dart';
 import 'data/database/app_database.dart';
 import 'services/backup/auto_backup_scheduler.dart';
+import 'services/branding/app_branding_service.dart';
 
 Future<void> main() async {
   await runZonedGuarded<Future<void>>(
@@ -51,6 +52,7 @@ Future<void> main() async {
       // Initialize local offline-first SQLite live database safely
       try {
         await AppDatabase.instance.open();
+        await AppBrandingService.instance.loadSavedName();
       } catch (e) {
         debugPrint('Database init warning: $e');
       }

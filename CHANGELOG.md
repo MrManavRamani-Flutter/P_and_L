@@ -4,7 +4,16 @@
 
 ---
 
-## v1.1.0 — 28 December 2026 (Current — Part 1: OM MAVTAR STOCK)
+## v1.1.1 — 28 December 2026 (Current)
+### New Features
+- **Customizable App / Software Name (`AppBrandingService`)** backed by SQLite `app_settings` — default set to **`OM MAVTAR Stock & P&L`**.
+- **Settings Screen → App / Software Name card:** Change or reset software name anytime; updates LIVE across AppBar, Drawer, Lock Screen & window title without restart.
+- **Unified Database Version 1** (`dbVersion = 1`) with `onOpen` safety check (`CREATE TABLE IF NOT EXISTS`).
+- **Sortable, Searchable & Paginated `AppDataTable`** with 1-click `Clear` button & numeric-aware sorting (`↑ / ↓`).
+
+---
+
+## v1.1.0 — 28 December 2026
 ### New Features
 - **All 10 Excel sheets mapped cleanly** into 6 normalized SQLite v2 tables (`skus`, `stock_movements`, `portal_sales`, `silai_programs`, `silai_lots`, `emb_programs`) with safe `onUpgrade` migration (`CREATE TABLE IF NOT EXISTS`).
 - **Bug-free `InventoryFormulas` engine** replacing 55,310+ heavy Excel formulas (`Office Inventory`, `Last 30 Days`, `Avg/Day`, `Age 1`, `Lead`, `P req.`, `Silai Pending`, `EMB Pending`, exact calendar `Days`, SKU 2025/2026 Valuation).

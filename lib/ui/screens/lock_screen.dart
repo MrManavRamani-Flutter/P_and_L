@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../core/config/app_config.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../services/branding/app_branding_service.dart';
 import '../../services/security/app_lock_service.dart';
 import '../widgets/widgets.dart';
 
@@ -103,7 +103,7 @@ class _LockScreenState extends State<LockScreen> {
             constraints: const BoxConstraints(maxWidth: 440),
             child: AppSectionCard(
               title: _forgotMode ? 'Forgot PIN / Recovery' : 'App Lock — Login',
-              subtitle: AppConfig.appName,
+              subtitle: AppBrandingService.instance.currentAppName,
               icon: _forgotMode ? Icons.help_outline : Icons.lock_outline,
               child: _forgotMode ? _buildForgotBody() : _buildLoginBody(),
             ),

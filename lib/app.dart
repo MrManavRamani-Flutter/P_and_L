@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import 'core/config/app_config.dart';
 import 'core/theme/app_theme.dart';
+import 'services/branding/app_branding_service.dart';
 import 'services/security/app_lock_service.dart';
 import 'ui/screens/app_loading_screen.dart';
 import 'ui/screens/home_shell.dart';
@@ -45,15 +45,20 @@ class _EmbroideryProAppState extends State<EmbroideryProApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: AppConfig.appName,
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      home: _checkingLock
-          ? const AppLoadingScreen(message: 'Checking security lock settings...')
-          : _needsUnlock
-              ? LockScreen(onUnlocked: () => setState(() => _needsUnlock = false))
-              : HomeShell(onLockNow: _lockNow),
+    return ValueListenableBuilder<String>(
+      valueListenable: AppBrandingService.instance.appNameNotifier,
+      builder: (context, appName, _) {
+        return MaterialApp(
+          title: appName,
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          home: _checkingLock
+              ? const AppLoadingScreen(message: 'Checking security lock settings...')
+              : _needsUnlock
+                  ? LockScreen(onUnlocked: () => setState(() => _needsUnlock = false))
+                  : HomeShell(onLockNow: _lockNow),
+        );
+      },
     );
   }
 }
