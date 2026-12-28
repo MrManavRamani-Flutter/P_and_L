@@ -3,18 +3,16 @@ import 'package:flutter/material.dart';
 import '../../core/strings/strings.dart';
 import '../../core/theme/theme.dart';
 import 'backup_sync_screen.dart';
-import 'dashboard_screen.dart';
 import 'data_preview_screen.dart';
-import 'expenses_screen.dart';
-import 'pnl_screen.dart';
-import 'production_entry_screen.dart';
-import 'records_screen.dart';
+import 'emb_screen.dart';
+import 'inventory_screen.dart';
+import 'inward_sales_screen.dart';
 import 'recycle_bin_screen.dart';
 import 'settings_screen.dart';
+import 'silai_screen.dart';
 
-/// Clean, responsive application shell:
-/// - Wide Desktop (Windows / macOS): Polished left NavigationRail with brand mark
-/// - Mobile (Android / iOS): Clean Drawer with branded header
+/// Clean, uncluttered responsive navigation shell focused on Part 1
+/// (OM MAVTAR STOCK) + core Backup, Viewer, Recycle Bin & Security Settings.
 class HomeShell extends StatefulWidget {
   final VoidCallback onLockNow;
 
@@ -29,29 +27,24 @@ class _HomeShellState extends State<HomeShell> {
 
   static const List<NavigationDestination> _destinations = [
     NavigationDestination(
-      icon: Icon(Icons.dashboard_outlined),
-      selectedIcon: Icon(Icons.dashboard),
-      label: AppStrings.navHome,
+      icon: Icon(Icons.inventory_2_outlined),
+      selectedIcon: Icon(Icons.inventory_2),
+      label: 'Stock',
     ),
     NavigationDestination(
-      icon: Icon(Icons.add_box_outlined),
-      selectedIcon: Icon(Icons.add_box),
-      label: AppStrings.navEntry,
+      icon: Icon(Icons.swap_horiz_outlined),
+      selectedIcon: Icon(Icons.swap_horiz),
+      label: 'In / Sale',
     ),
     NavigationDestination(
-      icon: Icon(Icons.table_chart_outlined),
-      selectedIcon: Icon(Icons.table_chart),
-      label: AppStrings.navRecords,
+      icon: Icon(Icons.content_cut_outlined),
+      selectedIcon: Icon(Icons.content_cut),
+      label: 'Silai',
     ),
     NavigationDestination(
-      icon: Icon(Icons.receipt_long_outlined),
-      selectedIcon: Icon(Icons.receipt_long),
-      label: AppStrings.navExpenses,
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.analytics_outlined),
-      selectedIcon: Icon(Icons.analytics),
-      label: AppStrings.navPnl,
+      icon: Icon(Icons.auto_awesome_outlined),
+      selectedIcon: Icon(Icons.auto_awesome),
+      label: 'EMB',
     ),
     NavigationDestination(
       icon: Icon(Icons.preview_outlined),
@@ -77,14 +70,13 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _currentPage() {
     return switch (_selectedIndex) {
-      0 => const DashboardScreen(),
-      1 => const ProductionEntryScreen(),
-      2 => const RecordsScreen(),
-      3 => const ExpensesScreen(),
-      4 => const PnlScreen(),
-      5 => const DataPreviewScreen(),
-      6 => const BackupSyncScreen(),
-      7 => const RecycleBinScreen(),
+      0 => const InventoryScreen(),
+      1 => const InwardSalesScreen(),
+      2 => const SilaiScreen(),
+      3 => const EmbScreen(),
+      4 => const DataPreviewScreen(),
+      5 => const BackupSyncScreen(),
+      6 => const RecycleBinScreen(),
       _ => SettingsScreen(onLockNow: widget.onLockNow),
     };
   }
@@ -105,7 +97,7 @@ class _HomeShellState extends State<HomeShell> {
                 borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
               ),
               child: const Icon(
-                Icons.precision_manufacturing_outlined,
+                Icons.inventory_2_outlined,
                 color: AppColors.textOnPrimary,
                 size: 18,
               ),
@@ -178,7 +170,7 @@ class _HomeShellState extends State<HomeShell> {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         Icon(
-                          Icons.precision_manufacturing_outlined,
+                          Icons.inventory_2_outlined,
                           color: AppColors.textOnPrimary,
                           size: 30,
                         ),

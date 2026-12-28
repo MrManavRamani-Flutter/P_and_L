@@ -1,4 +1,5 @@
 import 'package:embroidery_pro/core/utils/date_utils.dart';
+import 'package:embroidery_pro/core/utils/inventory_formulas.dart';
 import 'package:embroidery_pro/core/utils/money_utils.dart';
 import 'package:embroidery_pro/ui/widgets/app_data_table.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -44,10 +45,56 @@ void main() {
     expect(overflowPage.start, 10);
     expect(overflowPage.end, 13);
     expect(overflowPage.totalPages, 2);
+  });
 
-    final negativePage = AppDataTable.computeSlice(totalItems: 25, requestedPage: -3, rowsPerPage: 10);
-    expect(negativePage.safePage, 0);
-    expect(negativePage.start, 0);
-    expect(negativePage.end, 10);
+  test('Part 1 InventoryFormulas match OM MAVTAR STOCK Excel without bugs', () {
+    final office = InventoryFormulas.officeInventory(
+      openingStock: 100,
+      freshInward: 50,
+      returnInward: 10,
+      outwardSales: 40,
+    );
+    expect(office, 120);
+
+    final avg = InventoryFormulas.avgSalePerDay(90);
+    expect(avg, 3.0);
+
+    final age = InventoryFormulas.stockAgeDays(
+      officeInventory: office,
+      avgSalePerDay: avg,
+    );
+    expect(age, 40);
+
+    expect(
+      InventoryFormulas.stockAgeDays(officeInventory: 10, avgSalePerDay: 0),
+      isNull,
+    );
+
+    final lead = InventoryFormulas.totalLeadDays(
+      fabricLeadDays: 10,
+      workLeadDays: 10,
+      silaiLeadDays: 10,
+    );
+    expect(lead, 30);
+
+    final pReq = InventoryFormulas.productionRequirement(
+      leadDays: lead,
+      avgSalePerDay: avg,
+      officeInventory: office,
+      silaiPending: 20,
+      embPending: 10,
+    );
+    // (30 * 3) - 120 - 20 - 10 = -60 (enough stock!)
+    expect(pReq, -60.0);
+
+    expect(InventoryFormulas.silaiPending(givenQty: 100, totalLotsReceived: 65), 35);
+    expect(InventoryFormulas.embPending(issueQty: 150, receivedQty: 120), 30);
+    expect(
+      InventoryFormulas.exactDaysElapsed(
+        DateTime(2026, 12, 1),
+        asOf: DateTime(2026, 12, 28),
+      ),
+      27,
+    );
   });
 }

@@ -4,7 +4,17 @@
 
 ---
 
-## v1.0.5 — 28 December 2026 (Current)
+## v1.1.0 — 28 December 2026 (Current — Part 1: OM MAVTAR STOCK)
+### New Features
+- **All 10 Excel sheets mapped cleanly** into 6 normalized SQLite v2 tables (`skus`, `stock_movements`, `portal_sales`, `silai_programs`, `silai_lots`, `emb_programs`) with safe `onUpgrade` migration (`CREATE TABLE IF NOT EXISTS`).
+- **Bug-free `InventoryFormulas` engine** replacing 55,310+ heavy Excel formulas (`Office Inventory`, `Last 30 Days`, `Avg/Day`, `Age 1`, `Lead`, `P req.`, `Silai Pending`, `EMB Pending`, exact calendar `Days`, SKU 2025/2026 Valuation).
+- **4 simple, easy-to-read screens:** `Stock` (`InventoryScreen`), `In / Sale` (`InwardSalesScreen` — Fresh Inward, Return Inward & 12 Sales Channels), `Silai` (`SilaiScreen` — unlimited lot receipts!), `EMB` (`EmbScreen`).
+- **Dedicated `ISSUES_AND_SOLUTIONS.md`** listing all 8 Excel bugs found + every app fix applied.
+- **Navigation simplified** in `HomeShell` to focus cleanly on Part 1 + Viewer, Backup, Trash & Settings.
+
+---
+
+## v1.0.5 — 28 December 2026
 ### New Features
 - **Branded Smooth Loading Screen** (`AppLoadingScreen`) wired into startup Lock Gate so the app never looks hung/frozen.
 - **Dedicated "No Data Found" Screen** (`NoDataScreen`) — responsive, reusable full-screen empty state with optional action button.

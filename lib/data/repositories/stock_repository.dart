@@ -1,0 +1,441 @@
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/utils/date_utils.dart';
+import '../../core/utils/device_info_utils.dart';
+import '../../core/utils/inventory_formulas.dart';
+import '../../core/utils/money_utils.dart';
+import '../database/app_database.dart';
+import '../models/models.dart';
+
+/// Calculated row mirroring the entire `INVENTORY DATA` Excel sheet —
+/// computed cleanly with zero VLOOKUP shift bugs or truncated SUM ranges.
+class InventorySummaryRow {
+  final SkuItem sku;
+  final int freshInward;
+  final int returnInward;
+  final int currentMonthOutward;
+  final int lastMonthSale;
+  final int last30DaysSale;
+  final int officeInventory;
+  final double avgSalePerDay;
+  final int? stockAgeDays;
+  final int leadDays;
+  final int silaiPending;
+  final int totalSilaiProgram;
+  final int embPending;
+  final int totalEmbProgram;
+  final double productionRequirement;
+  final int valuation2025Paise;
+  final int valuation2026Paise;
+
+  const InventorySummaryRow({
+    required this.sku,
+    required this.freshInward,
+    required this.returnInward,
+    required this.currentMonthOutward,
+    required this.lastMonthSale,
+    required this.last30DaysSale,
+    required this.officeInventory,
+    required this.avgSalePerDay,
+    required this.stockAgeDays,
+    required this.leadDays,
+    required this.silaiPending,
+    required this.totalSilaiProgram,
+    required this.embPending,
+    required this.totalEmbProgram,
+    required this.productionRequirement,
+    required this.valuation2025Paise,
+    required this.valuation2026Paise,
+  });
+}
+
+class SilaiProgramSummary {
+  final SilaiProgram program;
+  final List<SilaiLot> lots;
+  final int totalReceived;
+  final int pendingQty;
+
+  const SilaiProgramSummary({
+    required this.program,
+    required this.lots,
+    required this.totalReceived,
+    required this.pendingQty,
+  });
+}
+
+/// Repository covering ALL 10 sheets of `OM MAVTAR STOCK-NOVEMBER-2026.xlsx`.
+class StockRepository {
+  final _uuid = const Uuid();
+
+  Future<Map<String, int>> _sumMap(
+    Database db,
+    String sql,
+    List<Object?> args,
+  ) async {
+    final rows = await db.rawQuery(sql, args);
+    return {
+      for (final r in rows)
+        (r['sku_code'] as String): (r['total'] as num?)?.toInt() ?? 0,
+    };
+  }
+
+  /// Computes complete `INVENTORY DATA` dashboard rows for ALL active SKUs.
+  Future<List<InventorySummaryRow>> getInventoryDashboard({DateTime? asOf}) async {
+    final db = await AppDatabase.instance.database;
+    final now = asOf ?? DateTime.now();
+    final currMonth = AppDateUtils.monthRange(now);
+    final prevMonth = AppDateUtils.monthRange(DateTime(now.year, now.month - 1, 1));
+    final rolling30Start = AppDateUtils.toIsoDate(now.subtract(const Duration(days: 29)));
+    final todayIso = AppDateUtils.toIsoDate(now);
+
+    final skuRows = await db.query(
+      SkuItem.tableName,
+      where: '${SkuItem.colIsDeleted} = 0',
+      orderBy: '${SkuItem.colSkuCode} ASC',
+    );
+    final skus = skuRows.map(SkuItem.fromMap).toList();
+    if (skus.isEmpty) return [];
+
+    final freshMap = await _sumMap(
+      db,
+      'SELECT sku_code, SUM(qty) AS total FROM ${StockMovement.tableName} '
+      'WHERE is_deleted = 0 AND movement_type = ? AND movement_date BETWEEN ? AND ? '
+      'GROUP BY sku_code',
+      ['fresh_inward', currMonth.startIso, currMonth.endIso],
+    );
+    final returnMap = await _sumMap(
+      db,
+      'SELECT sku_code, SUM(qty) AS total FROM ${StockMovement.tableName} '
+      'WHERE is_deleted = 0 AND movement_type = ? AND movement_date BETWEEN ? AND ? '
+      'GROUP BY sku_code',
+      ['return_inward', currMonth.startIso, currMonth.endIso],
+    );
+    final currSaleMap = await _sumMap(
+      db,
+      'SELECT sku_code, SUM(qty) AS total FROM ${PortalSale.tableName} '
+      'WHERE is_deleted = 0 AND sale_date BETWEEN ? AND ? GROUP BY sku_code',
+      [currMonth.startIso, currMonth.endIso],
+    );
+    final prevSaleMap = await _sumMap(
+      db,
+      'SELECT sku_code, SUM(qty) AS total FROM ${PortalSale.tableName} '
+      'WHERE is_deleted = 0 AND sale_date BETWEEN ? AND ? GROUP BY sku_code',
+      [prevMonth.startIso, prevMonth.endIso],
+    );
+    final last30Map = await _sumMap(
+      db,
+      'SELECT sku_code, SUM(qty) AS total FROM ${PortalSale.tableName} '
+      'WHERE is_deleted = 0 AND sale_date BETWEEN ? AND ? GROUP BY sku_code',
+      [rolling30Start, todayIso],
+    );
+    final silaiTotalMap = await _sumMap(
+      db,
+      'SELECT sku_code, SUM(qty) AS total FROM ${SilaiProgram.tableName} '
+      'WHERE is_deleted = 0 GROUP BY sku_code',
+      [],
+    );
+    final silaiLotsBySku = await _sumMap(
+      db,
+      'SELECT p.sku_code AS sku_code, COALESCE(SUM(l.received_qty), 0) AS total '
+      'FROM ${SilaiProgram.tableName} p '
+      'LEFT JOIN ${SilaiLot.tableName} l ON l.silai_uuid = p.silai_uuid AND l.is_deleted = 0 '
+      'WHERE p.is_deleted = 0 GROUP BY p.sku_code',
+      [],
+    );
+    final embIssueMap = await _sumMap(
+      db,
+      'SELECT sku_code, SUM(issue_qty) AS total FROM ${EmbProgram.tableName} '
+      'WHERE is_deleted = 0 GROUP BY sku_code',
+      [],
+    );
+    final embRecvMap = await _sumMap(
+      db,
+      'SELECT sku_code, SUM(received_qty) AS total FROM ${EmbProgram.tableName} '
+      'WHERE is_deleted = 0 GROUP BY sku_code',
+      [],
+    );
+
+    return skus.map((sku) {
+      final code = sku.skuCode;
+      final fresh = freshMap[code] ?? 0;
+      final ret = returnMap[code] ?? 0;
+      final currOut = currSaleMap[code] ?? 0;
+      final prevOut = prevSaleMap[code] ?? 0;
+      final last30 = last30Map[code] ?? 0;
+      final silaiTotal = silaiTotalMap[code] ?? 0;
+      final silaiPend = InventoryFormulas.silaiPending(
+        givenQty: silaiTotal,
+        totalLotsReceived: silaiLotsBySku[code] ?? 0,
+      );
+      final embTotal = embIssueMap[code] ?? 0;
+      final embPend = InventoryFormulas.embPending(
+        issueQty: embTotal,
+        receivedQty: embRecvMap[code] ?? 0,
+      );
+      final office = InventoryFormulas.officeInventory(
+        openingStock: sku.openingStock,
+        freshInward: fresh,
+        returnInward: ret,
+        outwardSales: currOut,
+      );
+      final avg = InventoryFormulas.avgSalePerDay(last30);
+      final lead = InventoryFormulas.totalLeadDays(
+        fabricLeadDays: sku.fabricLeadDays,
+        workLeadDays: sku.workLeadDays,
+        silaiLeadDays: sku.silaiLeadDays,
+      );
+      final age = InventoryFormulas.stockAgeDays(
+        officeInventory: office,
+        avgSalePerDay: avg,
+      );
+      final pReq = InventoryFormulas.productionRequirement(
+        leadDays: lead,
+        avgSalePerDay: avg,
+        officeInventory: office,
+        silaiPending: silaiPend,
+        embPending: embPend,
+      );
+
+      return InventorySummaryRow(
+        sku: sku,
+        freshInward: fresh,
+        returnInward: ret,
+        currentMonthOutward: currOut,
+        lastMonthSale: prevOut,
+        last30DaysSale: last30,
+        officeInventory: office,
+        avgSalePerDay: avg,
+        stockAgeDays: age,
+        leadDays: lead,
+        silaiPending: silaiPend,
+        totalSilaiProgram: silaiTotal,
+        embPending: embPend,
+        totalEmbProgram: embTotal,
+        productionRequirement: pReq,
+        valuation2025Paise: InventoryFormulas.stockValuationPaise(
+          stockQty: office,
+          unitPricePaise: sku.price2025Paise,
+        ),
+        valuation2026Paise: InventoryFormulas.stockValuationPaise(
+          stockQty: office,
+          unitPricePaise: sku.price2026Paise,
+        ),
+      );
+    }).toList();
+  }
+
+  Future<SkuItem> upsertSku({
+    String? skuUuid,
+    required String skuCode,
+    String styleCode = '',
+    String size = '',
+    int openingStock = 0,
+    int fabricLeadDays = 10,
+    int workLeadDays = 10,
+    int silaiLeadDays = 10,
+    double price2025Rupees = 0,
+    double price2026Rupees = 0,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final now = AppDateUtils.nowIsoUtc();
+    final item = SkuItem(
+      skuUuid: skuUuid ?? _uuid.v4(),
+      skuCode: skuCode.trim().toUpperCase(),
+      styleCode: styleCode.trim(),
+      size: size.trim().toUpperCase(),
+      openingStock: openingStock,
+      fabricLeadDays: fabricLeadDays,
+      workLeadDays: workLeadDays,
+      silaiLeadDays: silaiLeadDays,
+      price2025Paise: MoneyUtils.rupeesToPaise(price2025Rupees),
+      price2026Paise: MoneyUtils.rupeesToPaise(price2026Rupees),
+      deviceId: DeviceInfoUtils.deviceId,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await db.insert(SkuItem.tableName, item.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace);
+    return item;
+  }
+
+  Future<void> addStockMovement({
+    required DateTime date,
+    required String skuCode,
+    required String movementType, // 'fresh_inward' | 'return_inward'
+    required int qty,
+    String? notes,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final now = AppDateUtils.nowIsoUtc();
+    final m = StockMovement(
+      movementUuid: _uuid.v4(),
+      movementDate: AppDateUtils.toIsoDate(date),
+      skuCode: skuCode.trim().toUpperCase(),
+      movementType: movementType,
+      qty: qty,
+      notes: notes?.trim(),
+      deviceId: DeviceInfoUtils.deviceId,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await db.insert(StockMovement.tableName, m.toMap());
+  }
+
+  Future<void> addPortalSale({
+    required DateTime date,
+    required String skuCode,
+    required String channel,
+    required int qty,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final now = AppDateUtils.nowIsoUtc();
+    final s = PortalSale(
+      saleUuid: _uuid.v4(),
+      saleDate: AppDateUtils.toIsoDate(date),
+      skuCode: skuCode.trim().toUpperCase(),
+      channel: channel,
+      qty: qty,
+      deviceId: DeviceInfoUtils.deviceId,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await db.insert(PortalSale.tableName, s.toMap());
+  }
+
+  Future<List<StockMovement>> getRecentMovements() async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(StockMovement.tableName,
+        where: 'is_deleted = 0', orderBy: 'movement_date DESC, created_at DESC', limit: 200);
+    return rows.map(StockMovement.fromMap).toList();
+  }
+
+  Future<List<PortalSale>> getRecentSales() async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(PortalSale.tableName,
+        where: 'is_deleted = 0', orderBy: 'sale_date DESC, created_at DESC', limit: 200);
+    return rows.map(PortalSale.fromMap).toList();
+  }
+
+  Future<void> addSilaiProgram({
+    required DateTime proDate,
+    required String proNo,
+    required String partyName,
+    required String priority,
+    required int timelineDays,
+    required String skuCode,
+    required int qty,
+    String? notes,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final now = AppDateUtils.nowIsoUtc();
+    final p = SilaiProgram(
+      silaiUuid: _uuid.v4(),
+      proDate: AppDateUtils.toIsoDate(proDate),
+      proNo: proNo.trim(),
+      partyName: partyName.trim(),
+      priority: priority,
+      timelineDays: timelineDays,
+      skuCode: skuCode.trim().toUpperCase(),
+      givenDate: AppDateUtils.toIsoDate(proDate),
+      qty: qty,
+      notes: notes?.trim(),
+      deviceId: DeviceInfoUtils.deviceId,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await db.insert(SilaiProgram.tableName, p.toMap());
+  }
+
+  Future<void> addSilaiLot({
+    required String silaiUuid,
+    required int receivedQty,
+    DateTime? date,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final countRow = await db.rawQuery(
+      'SELECT COALESCE(MAX(lot_no), 0) AS max_lot FROM ${SilaiLot.tableName} WHERE silai_uuid = ?',
+      [silaiUuid],
+    );
+    final nextLot = ((countRow.first['max_lot'] as num?)?.toInt() ?? 0) + 1;
+    final now = AppDateUtils.nowIsoUtc();
+    final lot = SilaiLot(
+      lotUuid: _uuid.v4(),
+      silaiUuid: silaiUuid,
+      lotNo: nextLot,
+      receivedQty: receivedQty,
+      receivedDate: AppDateUtils.toIsoDate(date ?? DateTime.now()),
+      deviceId: DeviceInfoUtils.deviceId,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await db.insert(SilaiLot.tableName, lot.toMap());
+  }
+
+  Future<List<SilaiProgramSummary>> getSilaiSummaries() async {
+    final db = await AppDatabase.instance.database;
+    final pRows = await db.query(SilaiProgram.tableName,
+        where: 'is_deleted = 0', orderBy: 'pro_date DESC, created_at DESC');
+    final lRows = await db.query(SilaiLot.tableName,
+        where: 'is_deleted = 0', orderBy: 'lot_no ASC');
+    final lotsByProg = <String, List<SilaiLot>>{};
+    for (final lr in lRows) {
+      final lot = SilaiLot.fromMap(lr);
+      lotsByProg.putIfAbsent(lot.silaiUuid, () => []).add(lot);
+    }
+    return pRows.map((pr) {
+      final p = SilaiProgram.fromMap(pr);
+      final lots = lotsByProg[p.silaiUuid] ?? const <SilaiLot>[];
+      final recv = lots.fold<int>(0, (s, l) => s + l.receivedQty);
+      return SilaiProgramSummary(
+        program: p,
+        lots: lots,
+        totalReceived: recv,
+        pendingQty: InventoryFormulas.silaiPending(givenQty: p.qty, totalLotsReceived: recv),
+      );
+    }).toList();
+  }
+
+  Future<void> upsertEmbProgram({
+    String? embUuid,
+    required String challanNo,
+    String poNo = '',
+    required DateTime issueDate,
+    required String skuCode,
+    String colour = '',
+    String part = 'SUIT',
+    required int issueQty,
+    int receivedQty = 0,
+    String? remark,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final now = AppDateUtils.nowIsoUtc();
+    final pending = InventoryFormulas.embPending(issueQty: issueQty, receivedQty: receivedQty);
+    final e = EmbProgram(
+      embUuid: embUuid ?? _uuid.v4(),
+      issueChallanNo: challanNo.trim(),
+      poNo: poNo.trim(),
+      issueDate: AppDateUtils.toIsoDate(issueDate),
+      skuCode: skuCode.trim().toUpperCase(),
+      colour: colour.trim(),
+      part: part.trim().toUpperCase(),
+      issueQty: issueQty,
+      receivedQty: receivedQty,
+      status: pending <= 0 ? 'DONE' : 'PENDING',
+      remark: remark?.trim(),
+      deviceId: DeviceInfoUtils.deviceId,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await db.insert(EmbProgram.tableName, e.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<List<EmbProgram>> getEmbPrograms() async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(EmbProgram.tableName,
+        where: 'is_deleted = 0', orderBy: 'issue_date DESC, created_at DESC');
+    return rows.map(EmbProgram.fromMap).toList();
+  }
+}
+

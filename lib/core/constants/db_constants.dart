@@ -1,6 +1,7 @@
 /// Table names and schema version for local SQLite live database.
 class DbConstants {
   static const String dbFileName = 'embroidery_live.db';
+  /// Unified Version 1 schema containing Core + Part 1 (OM MAVTAR STOCK) tables.
   static const int dbVersion = 1;
 
   static const String tableMachines = 'machines';

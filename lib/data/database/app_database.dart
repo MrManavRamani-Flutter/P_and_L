@@ -61,7 +61,19 @@ class AppDatabase {
         for (final sql in DatabaseSchema.createStatements) {
           await db.execute(sql);
         }
+        for (final sql in DatabaseSchema.part1StockStatements) {
+          await db.execute(sql);
+        }
         await _seedDefaults(db);
+      },
+      onOpen: (db) async {
+        // Safety net: ensure all tables exist even on older pre-release local DB files.
+        for (final sql in DatabaseSchema.createStatements) {
+          await db.execute(sql);
+        }
+        for (final sql in DatabaseSchema.part1StockStatements) {
+          await db.execute(sql);
+        }
       },
     );
     return _db!;

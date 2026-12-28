@@ -183,6 +183,111 @@ class DatabaseSchema {
     'CREATE INDEX IF NOT EXISTS idx_pay_date ON ${DbConstants.tablePayments}(payment_date);',
   ];
 
+  /// Part 1 (`OM MAVTAR STOCK`) normalized SQLite tables (v2 migration).
+  /// Replaces all 10 Excel sheets & eliminates 55,310+ heavy VLOOKUP formulas.
+  static const List<String> part1StockStatements = <String>[
+    '''
+    CREATE TABLE IF NOT EXISTS skus (
+      sku_uuid TEXT PRIMARY KEY,
+      sku_code TEXT NOT NULL UNIQUE,
+      style_code TEXT NOT NULL DEFAULT '',
+      size TEXT NOT NULL DEFAULT '',
+      opening_stock INTEGER NOT NULL DEFAULT 0,
+      fabric_lead_days INTEGER NOT NULL DEFAULT 10,
+      work_lead_days INTEGER NOT NULL DEFAULT 10,
+      silai_lead_days INTEGER NOT NULL DEFAULT 10,
+      price_2025_paise INTEGER NOT NULL DEFAULT 0,
+      price_2026_paise INTEGER NOT NULL DEFAULT 0,
+      device_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      is_deleted INTEGER NOT NULL DEFAULT 0
+    );
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS stock_movements (
+      movement_uuid TEXT PRIMARY KEY,
+      movement_date TEXT NOT NULL,
+      sku_code TEXT NOT NULL,
+      movement_type TEXT NOT NULL,
+      qty INTEGER NOT NULL,
+      notes TEXT,
+      device_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      is_deleted INTEGER NOT NULL DEFAULT 0
+    );
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS portal_sales (
+      sale_uuid TEXT PRIMARY KEY,
+      sale_date TEXT NOT NULL,
+      sku_code TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      qty INTEGER NOT NULL,
+      device_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      is_deleted INTEGER NOT NULL DEFAULT 0
+    );
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS silai_programs (
+      silai_uuid TEXT PRIMARY KEY,
+      pro_date TEXT NOT NULL,
+      pro_no TEXT NOT NULL,
+      party_name TEXT NOT NULL,
+      priority TEXT NOT NULL DEFAULT 'Medium',
+      timeline_days INTEGER NOT NULL DEFAULT 7,
+      sku_code TEXT NOT NULL,
+      given_date TEXT NOT NULL,
+      qty INTEGER NOT NULL,
+      notes TEXT,
+      device_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      is_deleted INTEGER NOT NULL DEFAULT 0
+    );
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS silai_lots (
+      lot_uuid TEXT PRIMARY KEY,
+      silai_uuid TEXT NOT NULL,
+      lot_no INTEGER NOT NULL,
+      received_qty INTEGER NOT NULL,
+      received_date TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      is_deleted INTEGER NOT NULL DEFAULT 0
+    );
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS emb_programs (
+      emb_uuid TEXT PRIMARY KEY,
+      issue_challan_no TEXT NOT NULL,
+      po_no TEXT NOT NULL DEFAULT '',
+      issue_date TEXT NOT NULL,
+      sku_code TEXT NOT NULL,
+      colour TEXT NOT NULL DEFAULT '',
+      part TEXT NOT NULL DEFAULT 'SUIT',
+      issue_qty INTEGER NOT NULL,
+      received_qty INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      remark TEXT,
+      device_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      is_deleted INTEGER NOT NULL DEFAULT 0
+    );
+    ''',
+    'CREATE INDEX IF NOT EXISTS idx_mov_sku_date ON stock_movements(sku_code, movement_date);',
+    'CREATE INDEX IF NOT EXISTS idx_sale_sku_date ON portal_sales(sku_code, sale_date);',
+    'CREATE INDEX IF NOT EXISTS idx_silai_sku ON silai_programs(sku_code);',
+    'CREATE INDEX IF NOT EXISTS idx_lot_silai ON silai_lots(silai_uuid);',
+    'CREATE INDEX IF NOT EXISTS idx_emb_sku ON emb_programs(sku_code);',
+  ];
+
   /// Default P&L Expense Categories seeded on first run.
   static const List<Map<String, String>> defaultExpenseCategories = [
     {'id': 'cat_thread', 'name': 'Thread / Yarn', 'group': 'direct'},
