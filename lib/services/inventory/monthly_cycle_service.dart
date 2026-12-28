@@ -373,6 +373,94 @@ class MonthlyCycleService {
     );
   }
 
+  /// Updates a single SKU's closed month snapshot AND **automatically cascades**
+  /// the new `closing_stock` forward to every subsequent closed month AND to
+  /// the live current month's `skus.opening_stock`!
+  ///
+  /// Guarantees ZERO drift between Last Month edits and Current Month Stock Master!
+  Future<({int updatedMonths, int newClosingStock})> updateSnapshotAndCascade({
+    required String periodKey,
+    required String skuCode,
+    required int openingStock,
+    required int freshInward,
+    required int returnInward,
+    required int outwardSale,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    final now = AppDateUtils.nowIsoUtc();
+    final safeCode = skuCode.trim().toUpperCase();
+
+    // Look up unit price 2026 for accurate valuation recalculation.
+    final skuRows = await db.query(
+      SkuItem.tableName,
+      columns: [SkuItem.colPrice2026Paise],
+      where: '${SkuItem.colSkuCode} = ? AND ${SkuItem.colIsDeleted} = 0',
+      whereArgs: [safeCode],
+      limit: 1,
+    );
+    final unitPrice26 = skuRows.isNotEmpty
+        ? ((skuRows.first[SkuItem.colPrice2026Paise] as num?)?.toInt() ?? 0)
+        : 0;
+
+    int updatedCount = 0;
+    int latestClosing = openingStock + freshInward + returnInward - outwardSale;
+
+    await db.transaction((txn) async {
+      // 1. Fetch this period AND all subsequent closed periods for this SKU in ascending order.
+      final chain = await txn.query(
+        'monthly_stock_snapshots',
+        where: 'sku_code = ? AND period_key >= ?',
+        whereArgs: [safeCode, periodKey],
+        orderBy: 'period_key ASC',
+      );
+      if (chain.isEmpty) return;
+
+      int carryOpening = openingStock;
+      for (var i = 0; i < chain.length; i++) {
+        final row = chain[i];
+        final key = row['period_key'] as String;
+        final curOpen = i == 0 ? openingStock : carryOpening;
+        final curFresh = i == 0 ? freshInward : ((row['fresh_inward'] as num?)?.toInt() ?? 0);
+        final curRet = i == 0 ? returnInward : ((row['return_inward'] as num?)?.toInt() ?? 0);
+        final curOut = i == 0 ? outwardSale : ((row['outward_sale'] as num?)?.toInt() ?? 0);
+        final curClose = curOpen + curFresh + curRet - curOut;
+        final curVal = curClose * unitPrice26;
+
+        await txn.update(
+          'monthly_stock_snapshots',
+          {
+            'opening_stock': curOpen,
+            'fresh_inward': curFresh,
+            'return_inward': curRet,
+            'outward_sale': curOut,
+            'closing_stock': curClose,
+            'valuation_2026_paise': curVal,
+            'closed_at': now,
+          },
+          where: 'period_key = ? AND sku_code = ?',
+          whereArgs: [key, safeCode],
+        );
+
+        carryOpening = curClose;
+        latestClosing = curClose;
+        updatedCount++;
+      }
+
+      // 2. Sync live current month's Opening Stock on Stock Master!
+      await txn.update(
+        SkuItem.tableName,
+        {
+          SkuItem.colOpeningStock: latestClosing,
+          SkuItem.colUpdatedAt: now,
+        },
+        where: '${SkuItem.colSkuCode} = ?',
+        whereArgs: [safeCode],
+      );
+    });
+
+    return (updatedMonths: updatedCount, newClosingStock: latestClosing);
+  }
+
   /// Checks if a month period (e.g. `'2026-12'`) has already been closed.
   Future<bool> isPeriodClosed(String periodKey) async {
     final db = await AppDatabase.instance.database;

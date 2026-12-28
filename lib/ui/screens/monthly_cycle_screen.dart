@@ -150,6 +150,76 @@ class _MonthlyCycleScreenState extends State<MonthlyCycleScreen> {
     }
   }
 
+  Future<void> _editSnapshotRow(MonthlySkuSnapshot row) async {
+    final openCtrl = TextEditingController(text: row.openingStock.toString());
+    final freshCtrl = TextEditingController(text: row.freshInward.toString());
+    final retCtrl = TextEditingController(text: row.returnInward.toString());
+    final outCtrl = TextEditingController(text: row.outwardSale.toString());
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Edit ${row.periodLabel} — ${row.skuCode}'),
+        content: SingleChildScrollView(
+          child: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const AppInfoBanner(
+                  title: 'Auto-Cascade Update',
+                  message:
+                      'Save karte hi is month ka Closing Inventory aur aage ke sabhi months / Current Month ka Opening Stock apne aap sync ho jaayega.',
+                  tone: AppStatusTone.info,
+                  icon: Icons.sync,
+                ),
+                const SizedBox(height: AppSpacing.md),
+                AppTextField(controller: openCtrl, label: 'Opening Stock', keyboardType: TextInputType.number),
+                const SizedBox(height: AppSpacing.sm),
+                AppTextField(controller: freshCtrl, label: 'Fresh Inward', keyboardType: TextInputType.number),
+                const SizedBox(height: AppSpacing.sm),
+                AppTextField(controller: retCtrl, label: 'Return Inward', keyboardType: TextInputType.number),
+                const SizedBox(height: AppSpacing.sm),
+                AppTextField(controller: outCtrl, label: 'Outward Sale', keyboardType: TextInputType.number),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          AppSecondaryButton(label: 'Cancel', onPressed: () => Navigator.of(ctx).pop(false)),
+          AppPrimaryButton(label: 'Save & Cascade', onPressed: () => Navigator.of(ctx).pop(true)),
+        ],
+      ),
+    );
+
+    final newOpen = int.tryParse(openCtrl.text.trim()) ?? row.openingStock;
+    final newFresh = int.tryParse(freshCtrl.text.trim()) ?? row.freshInward;
+    final newRet = int.tryParse(retCtrl.text.trim()) ?? row.returnInward;
+    final newOut = int.tryParse(outCtrl.text.trim()) ?? row.outwardSale;
+    openCtrl.dispose();
+    freshCtrl.dispose();
+    retCtrl.dispose();
+    outCtrl.dispose();
+
+    if (ok == true) {
+      final res = await _service.updateSnapshotAndCascade(
+        periodKey: row.periodKey,
+        skuCode: row.skuCode,
+        openingStock: newOpen,
+        freshInward: newFresh,
+        returnInward: newRet,
+        outwardSale: newOut,
+      );
+      await _load();
+      if (mounted) {
+        AppSnackbar.success(
+          context,
+          'Updated ${row.skuCode}! Synced ${res.updatedMonths} month(s) • Current Opening = ${res.newClosingStock} pcs.',
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
@@ -363,6 +433,7 @@ class _MonthlyCycleScreenState extends State<MonthlyCycleScreen> {
                 'Silai\nPending',
                 'EMB\nPending',
                 'Valuation\n2026',
+                'Edit',
               ],
               rows: _activeRows.map((x) {
                 return [
@@ -378,6 +449,7 @@ class _MonthlyCycleScreenState extends State<MonthlyCycleScreen> {
                   Text('${x.silaiPending}'),
                   Text('${x.embPending}'),
                   Text(MoneyUtils.formatPaise(x.valuation2026Paise)),
+                  AppRowActions(onEdit: () => _editSnapshotRow(x)),
                 ];
               }).toList(),
             ),
