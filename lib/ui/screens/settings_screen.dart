@@ -1,15 +1,26 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
+import '../../data/database/app_database.dart';
 import '../../services/branding/app_branding_service.dart';
 import '../../services/branding/app_preferences_service.dart';
 import '../../services/branding/app_theme_service.dart';
+import '../../services/import/excel_workbook_import_service.dart';
 import '../../services/security/app_lock_service.dart';
 import '../widgets/widgets.dart';
+import 'backup_sync_screen.dart';
+import 'help_screen.dart';
+import 'recycle_bin_screen.dart';
 
-/// Tabbed Settings screen with ONLY 2 clean tabs:
-/// 1. General  (Software Name + Light / Dark Mode toggle)
-/// 2. Security (App Lock ON/OFF, PIN, Reset & Forgot Recovery)
+/// Unified Settings Hub cleanly organizing:
+/// 1. General  (Software Name, Default Table Rows / Page, Light / Dark Mode)
+/// 2. Security (Device-local App Lock — never syncs/overwrites other devices)
+/// 3. Backup   (Google Drive 4-Tier Backup + uninstall-safe local backup folder)
+/// 4. Restore  (Upload Reference Excel `.xlsx` to restore/import + Reset Data)
+/// 5. Trash    (Recycle Bin — restore deleted Stock, Inward, Outward, Silai, EMB)
+/// 6. Help     (Complete Excel → App Guide)
 class SettingsScreen extends StatefulWidget {
   final VoidCallback onLockNow;
 
@@ -30,6 +41,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   bool _lockEnabled = false;
   bool _hasPin = false;
+  bool _importing = false;
+  String _externalBackupPath = '';
+  ExcelImportReport? _lastImport;
 
   @override
   void initState() {
@@ -54,10 +68,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _load() async {
     final enabled = await AppLockService.instance.isLockEnabled();
     final hasPin = await AppLockService.instance.hasPinConfigured();
+    final extDir = await AppDatabase.instance.getExternalBackupDir();
     if (!mounted) return;
     setState(() {
       _lockEnabled = enabled;
       _hasPin = hasPin;
+      _externalBackupPath = extDir.path;
     });
   }
 
@@ -109,7 +125,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _answerCtrl.clear();
       await _load();
       if (!mounted) return;
-      AppSnackbar.success(context, 'App Lock enabled! Next launch will ask for PIN.');
+      AppSnackbar.success(context, 'Device-local App Lock enabled! Other devices are unaffected.');
     } catch (e) {
       if (!mounted) return;
       AppSnackbar.error(context, 'Could not save lock: $e');
@@ -157,7 +173,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final confirmed = await AppConfirmDialog.show(
       context,
       title: 'Reset App Lock?',
-      message: 'This will remove the saved PIN and security question.',
+      message: 'Removes saved PIN & security question on THIS device only.',
       confirmLabel: 'Reset Lock',
       destructive: true,
     );
@@ -165,13 +181,65 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await AppLockService.instance.clearLockCompletely();
     await _load();
     if (!mounted) return;
-    AppSnackbar.warning(context, 'App Lock has been reset.');
+    AppSnackbar.warning(context, 'App Lock has been reset on this device.');
+  }
+
+  Future<void> _importExcelWorkbook() async {
+    setState(() => _importing = true);
+    try {
+      final report = await ExcelWorkbookImportService.instance.pickAndImportExcel();
+      if (!mounted) return;
+      if (report == null) {
+        setState(() => _importing = false);
+        return;
+      }
+      setState(() {
+        _lastImport = report;
+        _importing = false;
+      });
+      AppSnackbar.success(
+        context,
+        'Imported ${report.total} rows from ${report.fileName}!',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _importing = false);
+      AppSnackbar.error(context, 'Excel import failed: $e');
+    }
+  }
+
+  Future<void> _clearAllData() async {
+    final ok = await AppConfirmDialog.show(
+      context,
+      title: 'Clear All Data (Fresh Start)?',
+      message:
+          'This removes all SKUs, Inward, Outward Sales, Silai & EMB entries from THIS device. External backups in OM_MAVTAR_Backups remain safe.',
+      confirmLabel: 'Clear All Data',
+      destructive: true,
+    );
+    if (!ok) return;
+    await AppDatabase.instance.clearAllStockData();
+    if (!mounted) return;
+    AppSnackbar.warning(context, 'All stock data cleared! Ready for a clean fresh setup.');
+  }
+
+  Future<void> _openExternalBackupFolder() async {
+    if (_externalBackupPath.isEmpty) return;
+    try {
+      if (Platform.isMacOS) {
+        await Process.run('open', [_externalBackupPath]);
+      } else if (Platform.isWindows) {
+        await Process.run('explorer', [_externalBackupPath]);
+      }
+    } catch (e) {
+      if (mounted) AppSnackbar.error(context, 'Could not open folder: $e');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 2,
+      length: 6,
       child: Column(
         children: [
           Container(
@@ -183,9 +251,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             child: const TabBar(
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
               tabs: [
                 Tab(icon: Icon(Icons.tune_outlined), text: 'General'),
                 Tab(icon: Icon(Icons.security_outlined), text: 'Security'),
+                Tab(icon: Icon(Icons.cloud_sync_outlined), text: 'Backup'),
+                Tab(icon: Icon(Icons.restore_page_outlined), text: 'Restore'),
+                Tab(icon: Icon(Icons.restore_from_trash_outlined), text: 'Trash'),
+                Tab(icon: Icon(Icons.help_outline), text: 'Help'),
               ],
             ),
           ),
@@ -194,6 +268,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 _buildGeneralTab(),
                 _buildSecurityTab(),
+                const BackupSyncScreen(),
+                _buildRestoreTab(),
+                const RecycleBinScreen(),
+                const HelpScreen(),
               ],
             ),
           ),
@@ -205,7 +283,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildGeneralTab() {
     return AppPageContainer(
       title: 'General Settings',
-      subtitle: 'Software display name and Light / Dark mode',
+      subtitle: 'Software name, default table row count, and Light / Dark mode',
       children: [
         AppSectionCard(
           title: 'App / Software Name',
@@ -298,10 +376,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Expanded(
-                    child: Text(
-                      isDark ? 'Dark Mode (ON)' : 'Light Mode (ON)',
-                      softWrap: true,
-                    ),
+                    child: Text(isDark ? 'Dark Mode (ON)' : 'Light Mode (ON)', softWrap: true),
                   ),
                   Switch(
                     value: isDark,
@@ -325,8 +400,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildSecurityTab() {
     return AppPageContainer(
-      title: 'Security & App Lock',
-      subtitle: 'Manage startup PIN lock, reset PIN, and offline recovery',
+      title: 'Security & App Lock (This Device Only)',
+      subtitle: 'Stored locally outside the synced DB — NEVER affects or locks out other devices',
       actions: [
         AppStatusBadge(
           label: _lockEnabled ? 'Lock ON' : 'Lock OFF',
@@ -341,6 +416,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
       ],
       children: [
+        const AppInfoBanner(
+          title: 'Device-Isolated Security',
+          message:
+              'Aapka PIN & lock sirf isi device par saved hota hai. Google Drive sync/merge se doosre PC ya mobile ki security kabhi change nahi hogi.',
+          tone: AppStatusTone.info,
+          icon: Icons.verified_user_outlined,
+        ),
+        const SizedBox(height: AppSpacing.lg),
         AppSectionCard(
           title: 'App Lock Control',
           subtitle: 'When ON, login screen appears every time the app is reopened',
@@ -357,7 +440,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (!_hasPin)
           AppSectionCard(
             title: 'Set Up PIN & Offline Forgot Recovery',
-            subtitle: 'Stored securely as salted SHA-256 hash — works 100% offline',
+            subtitle: 'Stored as salted SHA-256 hash — works 100% offline',
             icon: Icons.password_outlined,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -436,6 +519,73 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
           ),
+      ],
+    );
+  }
+
+  Widget _buildRestoreTab() {
+    return AppPageContainer(
+      title: 'Restore & Import Data',
+      subtitle: 'Upload reference Excel (.xlsx) workbook • Uninstall-safe local backups',
+      children: [
+        AppSectionCard(
+          title: 'Upload Excel Workbook (.xlsx)',
+          subtitle: 'Imports INVENTORY DATA, Fresh/Return Inward, Outward Sales, Silai & EMB',
+          icon: Icons.upload_file_outlined,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AppPrimaryButton(
+                label: 'Choose & Import Excel (.xlsx)',
+                icon: Icons.file_upload_outlined,
+                isLoading: _importing,
+                onPressed: _importing ? null : _importExcelWorkbook,
+              ),
+              if (_lastImport != null) ...[
+                const SizedBox(height: AppSpacing.md),
+                AppInfoBanner(
+                  title: 'Last Import Complete: ${_lastImport!.fileName}',
+                  message:
+                      'SKUs: ${_lastImport!.skus}  •  Fresh Inward: ${_lastImport!.freshInward}  •  Return Inward: ${_lastImport!.returnInward}  •  Outward Sales: ${_lastImport!.outwardSales}  •  Silai: ${_lastImport!.silai}  •  EMB: ${_lastImport!.emb}',
+                  tone: AppStatusTone.success,
+                  icon: Icons.check_circle_outline,
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        AppSectionCard(
+          title: 'Uninstall-Safe Local Backup Folder',
+          subtitle: 'Even if you uninstall the app, your `.db` backups stay safe here!',
+          icon: Icons.folder_special_outlined,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SelectableText(
+                _externalBackupPath.isEmpty ? 'Documents/OM_MAVTAR_Backups' : _externalBackupPath,
+                style: const TextStyle(fontFamily: 'Courier', fontSize: 13),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              AppSecondaryButton(
+                label: 'Open Backup Folder',
+                icon: Icons.folder_open_outlined,
+                onPressed: _openExternalBackupFolder,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        AppSectionCard(
+          title: 'Fresh Setup — Clear All Data',
+          subtitle: 'Wipe all operational records to start cleanly from 0 (backups stay safe)',
+          icon: Icons.cleaning_services_outlined,
+          child: AppDangerButton(
+            label: 'Clear All Stock Data',
+            icon: Icons.delete_forever_outlined,
+            onPressed: _clearAllData,
+          ),
+        ),
       ],
     );
   }

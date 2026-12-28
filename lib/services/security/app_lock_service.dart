@@ -1,23 +1,21 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
-import '../../core/constants/db_constants.dart';
-import '../../core/utils/date_utils.dart';
-import '../../data/database/app_database.dart';
-
-/// Offline-first secure App Lock Service.
+/// Device-local App Lock Service (NEVER stored in the synced SQLite DB!).
 ///
-/// Security rules:
-/// - PIN & recovery answer are stored ONLY as salted SHA-256 hashes (NEVER plaintext).
-/// - Uses OS Secure Storage first (Keychain / Credential Manager / Keystore).
-/// - If an ad-hoc macOS desktop build hits Keychain `errSecMissingEntitlement (-34018)`,
-///   it safely falls back to local SQLite `app_settings` (still salted SHA-256 hashed!)
-///   so Lock / PIN Setup / Change / Forgot ALWAYS work reliably!
+/// Guarantees:
+/// - PIN & recovery answer are stored ONLY as salted SHA-256 hashes.
+/// - Uses OS Secure Storage (Keychain / Credential Manager / Keystore) first.
+/// - Fallback is a **device-local JSON file** (`device_security_lock.json`) that
+///   is NEVER uploaded to Google Drive or merged with other devices — so one
+///   device's lock/security settings NEVER overwrite or lock out another device!
 class AppLockService {
   AppLockService._();
   static final AppLockService instance = AppLockService._();
@@ -34,6 +32,36 @@ class AppLockService {
 
   bool get isUnlockedThisSession => _unlockedThisSession;
 
+  Future<File> _localSecurityFile() async {
+    final base = await getApplicationSupportDirectory();
+    final dir = Directory(p.join(base.path, 'EmbroideryPro', 'device_local_only'));
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return File(p.join(dir.path, 'device_security_lock.json'));
+  }
+
+  Future<Map<String, String>> _readLocalMap() async {
+    try {
+      final f = await _localSecurityFile();
+      if (!await f.exists()) return {};
+      final decoded = jsonDecode(await f.readAsString());
+      if (decoded is Map) {
+        return decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
+      }
+    } catch (e) {
+      debugPrint('Local security file read warning: $e');
+    }
+    return {};
+  }
+
+  Future<void> _writeLocalMap(Map<String, String> map) async {
+    try {
+      final f = await _localSecurityFile();
+      await f.writeAsString(jsonEncode(map));
+    } catch (e) {
+      debugPrint('Local security file write warning: $e');
+    }
+  }
+
   Future<String?> _read(String key) async {
     try {
       final val = await _storage.read(key: key);
@@ -41,43 +69,18 @@ class AppLockService {
     } catch (e) {
       debugPrint('SecureStorage read fallback ($key): $e');
     }
-    try {
-      final db = await AppDatabase.instance.database;
-      final rows = await db.query(
-        DbConstants.tableAppSettings,
-        where: 'setting_key = ?',
-        whereArgs: [key],
-        limit: 1,
-      );
-      if (rows.isNotEmpty) {
-        return rows.first['setting_value'] as String?;
-      }
-    } catch (e) {
-      debugPrint('SQLite lock read error ($key): $e');
-    }
-    return null;
+    final local = await _readLocalMap();
+    return local[key];
   }
 
   Future<void> _write(String key, String value) async {
-    // Always persist salted hash in SQLite fallback so unsigned macOS builds work 100%.
-    try {
-      final db = await AppDatabase.instance.database;
-      await db.insert(
-        DbConstants.tableAppSettings,
-        {
-          'setting_key': key,
-          'setting_value': value,
-          'updated_at': AppDateUtils.nowIsoUtc(),
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    } catch (e) {
-      debugPrint('SQLite lock write error ($key): $e');
-    }
+    final local = await _readLocalMap();
+    local[key] = value;
+    await _writeLocalMap(local);
     try {
       await _storage.write(key: key, value: value);
     } catch (e) {
-      debugPrint('SecureStorage write skipped (using SQLite fallback): $e');
+      debugPrint('SecureStorage write skipped (using device-local file): $e');
     }
   }
 
@@ -85,14 +88,9 @@ class AppLockService {
     try {
       await _storage.delete(key: key);
     } catch (_) {}
-    try {
-      final db = await AppDatabase.instance.database;
-      await db.delete(
-        DbConstants.tableAppSettings,
-        where: 'setting_key = ?',
-        whereArgs: [key],
-      );
-    } catch (_) {}
+    final local = await _readLocalMap();
+    local.remove(key);
+    await _writeLocalMap(local);
   }
 
   String _hashWithSalt(String input, String salt) {
@@ -107,10 +105,7 @@ class AppLockService {
     return base64Url.encode(values);
   }
 
-  Future<bool> isLockEnabled() async {
-    final val = await _read(_kEnabled);
-    return val == 'true';
-  }
+  Future<bool> isLockEnabled() async => (await _read(_kEnabled)) == 'true';
 
   Future<bool> hasPinConfigured() async {
     final hash = await _read(_kPinHash);
@@ -171,9 +166,7 @@ class AppLockService {
 
   Future<void> setLockEnabled(bool enabled) async {
     await _write(_kEnabled, enabled ? 'true' : 'false');
-    if (!enabled) {
-      _unlockedThisSession = true;
-    }
+    if (!enabled) _unlockedThisSession = true;
   }
 
   Future<void> clearLockCompletely() async {

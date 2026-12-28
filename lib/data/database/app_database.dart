@@ -39,6 +39,40 @@ class AppDatabase {
     return dir;
   }
 
+  /// Uninstall-safe external backup folder (OUTSIDE app bundle/container on desktop).
+  /// Even if the user uninstalls the app, local `.db` backups survive here!
+  Future<Directory> getExternalBackupDir() async {
+    if (Platform.isMacOS || Platform.isWindows) {
+      final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+      if (home != null && home.isNotEmpty) {
+        final dir = Directory(p.join(home, 'Documents', 'OM_MAVTAR_Backups'));
+        if (!await dir.exists()) {
+          await dir.create(recursive: true);
+        }
+        return dir;
+      }
+    }
+    final docs = await getApplicationDocumentsDirectory();
+    final dir = Directory(p.join(docs.path, 'OM_MAVTAR_Backups'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  /// Completely wipes all operational Part 1 stock tables for a fresh clean start.
+  Future<void> clearAllStockData() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete('silai_lots');
+      await txn.delete('silai_programs');
+      await txn.delete('emb_programs');
+      await txn.delete('portal_sales');
+      await txn.delete('stock_movements');
+      await txn.delete('skus');
+    });
+  }
+
   Future<String> getLiveDbPath() async {
     if (_dbPath != null) return _dbPath!;
     final dir = await getAppStorageDir();

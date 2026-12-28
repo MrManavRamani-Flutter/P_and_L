@@ -3,18 +3,16 @@ import 'package:flutter/material.dart';
 import '../../core/strings/strings.dart';
 import '../../core/theme/theme.dart';
 import '../../services/branding/app_branding_service.dart';
-import 'backup_sync_screen.dart';
 import 'data_preview_screen.dart';
 import 'emb_screen.dart';
-import 'help_screen.dart';
 import 'inventory_screen.dart';
 import 'inward_sales_screen.dart';
-import 'recycle_bin_screen.dart';
 import 'settings_screen.dart';
 import 'silai_screen.dart';
 
-/// Clean, uncluttered responsive navigation shell focused on Part 1
-/// (OM MAVTAR STOCK) + core Backup, Viewer, Recycle Bin & Security Settings.
+/// Ultra-clean 6-tab navigation shell:
+/// Stock • In / Sale • Silai • EMB • Excel Export • Settings
+/// (Backup, Restore, Trash & Help are cleanly organized inside Settings!)
 class HomeShell extends StatefulWidget {
   final VoidCallback onLockNow;
 
@@ -49,24 +47,9 @@ class _HomeShellState extends State<HomeShell> {
       label: 'EMB',
     ),
     NavigationDestination(
-      icon: Icon(Icons.preview_outlined),
-      selectedIcon: Icon(Icons.preview),
-      label: AppStrings.navViewer,
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.cloud_sync_outlined),
-      selectedIcon: Icon(Icons.cloud_sync),
-      label: AppStrings.navBackup,
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.restore_from_trash_outlined),
-      selectedIcon: Icon(Icons.restore_from_trash),
-      label: 'Trash',
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.help_outline),
-      selectedIcon: Icon(Icons.help),
-      label: 'Help',
+      icon: Icon(Icons.table_view_outlined),
+      selectedIcon: Icon(Icons.table_view),
+      label: 'Excel Export',
     ),
     NavigationDestination(
       icon: Icon(Icons.settings_outlined),
@@ -82,9 +65,6 @@ class _HomeShellState extends State<HomeShell> {
       2 => const SilaiScreen(),
       3 => const EmbScreen(),
       4 => const DataPreviewScreen(),
-      5 => const BackupSyncScreen(),
-      6 => const RecycleBinScreen(),
-      7 => const HelpScreen(),
       _ => SettingsScreen(onLockNow: widget.onLockNow),
     };
   }
@@ -146,7 +126,7 @@ class _HomeShellState extends State<HomeShell> {
                       child: NavigationRail(
                         selectedIndex: _selectedIndex,
                         labelType: NavigationRailLabelType.all,
-                        minWidth: 78,
+                        minWidth: 92,
                         groupAlignment: -0.95,
                         onDestinationSelected: (i) =>
                             setState(() => _selectedIndex = i),
@@ -154,8 +134,12 @@ class _HomeShellState extends State<HomeShell> {
                             .map((d) => NavigationRailDestination(
                                   icon: d.icon,
                                   selectedIcon: d.selectedIcon,
-                                  padding: const EdgeInsets.symmetric(vertical: 2),
-                                  label: Text(d.label),
+                                  padding: const EdgeInsets.symmetric(vertical: 4),
+                                  label: Text(
+                                    d.label,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
                                 ))
                             .toList(),
                       ),
@@ -227,7 +211,8 @@ class _HomeShellState extends State<HomeShell> {
                           borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
                         ),
                         selected: selected,
-                        selectedTileColor: theme.colorScheme.primary.withValues(alpha: isDark ? 0.28 : 0.12),
+                        selectedTileColor: theme.colorScheme.primary
+                            .withValues(alpha: isDark ? 0.28 : 0.12),
                         selectedColor: isDark ? Colors.white : theme.colorScheme.primary,
                         leading: selected ? d.selectedIcon : d.icon,
                         title: Text(

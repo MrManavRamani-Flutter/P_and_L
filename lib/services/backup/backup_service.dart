@@ -59,6 +59,14 @@ class BackupService {
     if (await File(finalPath).exists()) await File(finalPath).delete();
     final finalFile = await tmpFile.rename(finalPath);
 
+    // 3b. Mirror verified copy into uninstall-safe external backup folder!
+    try {
+      final extDir = await AppDatabase.instance.getExternalBackupDir();
+      await finalFile.copy(p.join(extDir.path, fileName));
+    } catch (_) {
+      // Safe fallback if external folder is restricted.
+    }
+
     // 4. Compute SHA-256 & write sidecar manifest.json
     final checksum = await HashUtils.sha256OfFile(finalFile);
     final sizeBytes = await finalFile.length();
