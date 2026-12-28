@@ -241,11 +241,11 @@ class _AppDataTableState extends State<AppDataTable> {
                   child: DataTable(
                     sortColumnIndex: _sortColumnIndex,
                     sortAscending: _sortAscending,
-                    headingRowHeight: 50,
+                    headingRowHeight: 54,
                     headingRowColor: WidgetStateProperty.all(
                       Theme.of(context).colorScheme.primary,
                     ),
-                    dataRowMinHeight: 42,
+                    dataRowMinHeight: 46,
                     dataRowMaxHeight: double.infinity,
                     columnSpacing: widget.columnSpacing,
                     horizontalMargin: widget.horizontalMargin,
@@ -262,25 +262,30 @@ class _AppDataTableState extends State<AppDataTable> {
                                   _currentPage = 0;
                                 })
                             : null,
-                        label: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              label,
-                              softWrap: true,
-                              style: headerStyle.copyWith(height: 1.2),
-                            ),
-                            if (widget.enableSort && isSorted) ...[
-                              const SizedBox(width: 2),
-                              Icon(
-                                _sortAscending
-                                    ? Icons.arrow_upward
-                                    : Icons.arrow_downward,
-                                size: 13,
-                                color: AppColors.textOnPrimary,
+                        label: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                label,
+                                softWrap: true,
+                                textAlign: TextAlign.left,
+                                maxLines: 2,
+                                style: headerStyle.copyWith(height: 1.25),
                               ),
+                              if (widget.enableSort && isSorted) ...[
+                                const SizedBox(width: 4),
+                                Icon(
+                                  _sortAscending
+                                      ? Icons.arrow_upward
+                                      : Icons.arrow_downward,
+                                  size: 13,
+                                  color: AppColors.textOnPrimary,
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       );
                     }).toList(),
@@ -300,10 +305,11 @@ class _AppDataTableState extends State<AppDataTable> {
                             .map(
                               (cell) => DataCell(
                                 Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 4),
+                                  padding: const EdgeInsets.symmetric(vertical: 6),
                                   child: DefaultTextStyle.merge(
                                     style: TextStyle(
                                       fontSize: 12,
+                                      height: 1.3,
                                       color: theme.colorScheme.onSurface,
                                     ),
                                     child: cell,

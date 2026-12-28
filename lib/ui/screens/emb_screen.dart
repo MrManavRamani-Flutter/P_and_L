@@ -226,17 +226,17 @@ class _EmbScreenState extends State<EmbScreen> {
           )
         else
           AppDataTable(
-            minWidth: 1060,
-            columnSpacing: 12,
-            horizontalMargin: 12,
+            minWidth: 940,
+            columnSpacing: 16,
+            horizontalMargin: 14,
             columns: const [
-              'Issue Date',
-              'Challan No.',
+              'Issue\nDate',
+              'Challan\nNo.',
               'SKU',
               'Part',
-              'Issue Piece',
-              'Received Piece',
-              'Pending Piece',
+              'Issue\nPiece',
+              'Received\nPiece',
+              'Pending\nPiece',
               'Days',
               'Status',
               'Action',
