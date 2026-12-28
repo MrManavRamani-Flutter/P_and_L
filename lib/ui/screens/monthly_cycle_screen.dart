@@ -34,6 +34,7 @@ class _MonthlyCycleScreenState extends State<MonthlyCycleScreen> {
 
   bool _loading = true;
   bool _busy = false;
+  String? _unclosedPrevLabel;
 
   static const List<String> _monthNames = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -63,6 +64,11 @@ class _MonthlyCycleScreenState extends State<MonthlyCycleScreen> {
       active = null;
     }
 
+    // Check if previous month is still unclosed (reminder banner).
+    final prevDate = DateTime(DateTime.now().year, DateTime.now().month - 1, 1);
+    final prevKey = MonthlyCycleService.formatPeriodKey(prevDate.year, prevDate.month);
+    final prevClosed = await _service.isPeriodClosed(prevKey);
+
     if (!mounted) return;
     setState(() {
       _years = years;
@@ -70,21 +76,32 @@ class _MonthlyCycleScreenState extends State<MonthlyCycleScreen> {
       _periods = periods;
       _activeSheet = active;
       _activeRows = activeRows;
+      _unclosedPrevLabel = prevClosed
+          ? null
+          : MonthlyCycleService.formatPeriodLabel(prevDate.year, prevDate.month);
       _loading = false;
     });
   }
 
   Future<void> _performCloseMonth() async {
+    final periodKey = MonthlyCycleService.formatPeriodKey(_closeYear, _closeMonth);
     final currentLabel = MonthlyCycleService.formatPeriodLabel(_closeYear, _closeMonth);
     final next = MonthlyCycleService.nextMonth(_closeYear, _closeMonth);
     final nextLabel = MonthlyCycleService.formatPeriodLabel(next.year, next.month);
 
+    final alreadyClosed = await _service.isPeriodClosed(periodKey);
+    if (!mounted) return;
+
     final ok = await AppConfirmDialog.show(
       context,
-      title: 'Close "$currentLabel" & Start "$nextLabel"?',
-      message:
-          'This will:\n1. Save the complete "$currentLabel" stock snapshot.\n2. Automatically set "$nextLabel" Opening Stock = "$currentLabel" Closing Office Inventory.\n3. Save an uninstall-safe Excel copy in OM_MAVTAR_Backups/Monthly_Sheets/$_closeYear/.',
-      confirmLabel: 'Close & Roll Over',
+      title: alreadyClosed
+          ? 'Re-Close "$currentLabel"? (Already Closed)'
+          : 'Close "$currentLabel" & Start "$nextLabel"?',
+      message: alreadyClosed
+          ? '"$currentLabel" pehle se closed hai! Dobara close karne par snapshot overwrite hoga aur "$nextLabel" ka Opening Stock dubara carry-forward hoga.'
+          : 'This will:\n1. Save the complete "$currentLabel" stock snapshot.\n2. Automatically set "$nextLabel" Opening Stock = "$currentLabel" Closing Office Inventory.\n3. Save an uninstall-safe Excel copy in OM_MAVTAR_Backups/Monthly_Sheets/$_closeYear/.',
+      confirmLabel: alreadyClosed ? 'Re-Close & Overwrite' : 'Close & Roll Over',
+      destructive: alreadyClosed,
     );
     if (!ok) return;
 
@@ -153,6 +170,16 @@ class _MonthlyCycleScreenState extends State<MonthlyCycleScreen> {
       maxWidth: 1600,
       onRefresh: _load,
       children: [
+        if (_unclosedPrevLabel != null) ...[
+          AppInfoBanner(
+            title: 'Monthly Closing Reminder',
+            message:
+                'Last month ("$_unclosedPrevLabel") is not closed yet. Close it to save its snapshot and carry forward exact Opening Stock!',
+            tone: AppStatusTone.warning,
+            icon: Icons.notifications_active_outlined,
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
         AppSectionCard(
           title: 'Close Month & Generate New Sheet',
           subtitle: '"$currentLabel" ka Office Inventory → "$nextLabel" ka Opening Stock ban jaayega',

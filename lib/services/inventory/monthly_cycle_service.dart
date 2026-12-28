@@ -373,15 +373,108 @@ class MonthlyCycleService {
     );
   }
 
-  /// Opens native Save As dialog to export any historical month sheet (`Dec, 2026`).
+  /// Checks if a month period (e.g. `'2026-12'`) has already been closed.
+  Future<bool> isPeriodClosed(String periodKey) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'monthly_stock_snapshots',
+      columns: ['snapshot_uuid'],
+      where: 'period_key = ?',
+      whereArgs: [periodKey],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  /// Opens native Save As dialog to export a COMPLETE 6-sheet reference-styled
+  /// monthly workbook (`<periodLabel>`, `Return Inward`, `Fresh Inward`,
+  /// `DAILY PORTAL SALES`, `silai program`, `emb`) filtered to that month!
   Future<File?> exportMonthWithSaveDialog({
     required String periodKey,
     required String periodLabel,
   }) async {
-    final sheetData = await _buildSnapshotExcelData(periodKey, periodLabel);
+    final parts = periodKey.split('-');
+    final year = parts.length == 2 ? (int.tryParse(parts[0]) ?? DateTime.now().year) : DateTime.now().year;
+    final month = parts.length == 2 ? (int.tryParse(parts[1]) ?? DateTime.now().month) : DateTime.now().month;
+    final range = AppDateUtils.monthRange(DateTime(year, month, 1));
+
+    final summarySheet = await _buildSnapshotExcelData(periodKey, periodLabel);
+    final returns = await _stockRepo.getMovementsForExport(
+      movementType: 'return_inward',
+      startIso: range.startIso,
+      endIso: range.endIso,
+    );
+    final fresh = await _stockRepo.getMovementsForExport(
+      movementType: 'fresh_inward',
+      startIso: range.startIso,
+      endIso: range.endIso,
+    );
+    final sales = await _stockRepo.getSalesForExport(
+      startIso: range.startIso,
+      endIso: range.endIso,
+    );
+    final silai = (await _stockRepo.getSilaiSummaries())
+        .where((s) => s.program.proDate.startsWith(periodKey))
+        .toList();
+    final emb = (await _stockRepo.getEmbPrograms())
+        .where((e) => e.issueDate.startsWith(periodKey))
+        .toList();
+
     return ReportExportService.instance.exportMultiSheetExcel(
       baseName: 'OM_MAVTAR_STOCK_${periodLabel.replaceAll(', ', '_')}',
-      sheets: [sheetData],
+      sheets: [
+        summarySheet,
+        ExcelSheetData(
+          sheetName: 'Return Inward',
+          headers: const ['Date', 'SKU', 'Quantity', 'Notes'],
+          rows: returns.map((m) => [m.movementDate, m.skuCode, '${m.qty}', m.notes ?? '']).toList(),
+        ),
+        ExcelSheetData(
+          sheetName: 'Fresh Inward',
+          headers: const ['Date', 'SKU', 'Quantity', 'Notes'],
+          rows: fresh.map((m) => [m.movementDate, m.skuCode, '${m.qty}', m.notes ?? '']).toList(),
+        ),
+        ExcelSheetData(
+          sheetName: 'DAILY PORTAL SALES',
+          headers: const ['Sale Date', 'SKU', 'Sales Channel', 'Quantity'],
+          rows: sales.map((s) => [s.saleDate, s.skuCode, s.channel, '${s.qty}']).toList(),
+        ),
+        ExcelSheetData(
+          sheetName: 'silai program',
+          headers: const ['PRO Date', 'Given Date', 'PRO No.', 'Party Name', 'Priority', 'SKU', 'Given Qty', 'Total Received', 'Repairing Qty', 'Pending Qty', 'Notes'],
+          rows: silai.map((s) => [
+            s.program.proDate,
+            s.program.givenDate,
+            s.program.proNo,
+            s.program.partyName,
+            s.program.priority,
+            s.program.skuCode,
+            '${s.program.qty}',
+            '${s.totalReceived}',
+            '${s.program.repairingQty}',
+            '${s.pendingQty}',
+            s.program.notes ?? '',
+          ]).toList(),
+        ),
+        ExcelSheetData(
+          sheetName: 'emb',
+          headers: const ['Issue Date', 'Challan No.', 'PO No.', 'SKU', 'Colour', 'Part', 'Issue Piece', 'Received Piece', 'Pending Piece', 'Status', 'Remark'],
+          rows: emb.map((e) => [
+            e.issueDate,
+            e.issueChallanNo,
+            e.poNo,
+            e.skuCode,
+            e.colour,
+            e.part,
+            '${e.issueQty}',
+            '${e.receivedQty}',
+            '${e.pendingQty}',
+            e.status,
+            e.remark ?? '',
+          ]).toList(),
+        ),
+      ],
     );
   }
 }
+
