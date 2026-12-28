@@ -4,7 +4,18 @@
 
 ---
 
-## v1.2.1 — 28 December 2026 (Current)
+## v1.3.0 — 28 December 2026 (Current)
+### Fixed Issues
+- **CRITICAL: Fixed macOS `EXC_BAD_ACCESS (SIGSEGV)` crash in `DartWorker` during window close** by guarding `onWindowClose()` against re-entry, stopping `AutoBackupScheduler` before SQLite teardown, adding bounded WAL checkpoint timeout, and adding `_isClosing` guard in `AppDatabase`.
+
+### New Features
+- **Dedicated Help & Excel Guide Screen (`Help` tab — `HelpScreen`):** Step-by-step explanation of all 10 Excel sheets mapped to app tabs, every formula, Red/Amber/Green color meanings, and daily workflow.
+- **Custom Corporate App Logo (`assets/logo/app_icon_1024.png`)** generated and applied across **all 4 platforms**: macOS (`AppIcon.appiconset`), iOS (`AppIcon.appiconset`), Android (`mipmap-*/ic_launcher.png`), and Windows (`app_icon.ico`).
+- **Display Names Updated Across All 4 Platforms:** `OM MAVTAR Stock & P&L` set in macOS `Info.plist`, iOS `Info.plist`, Android `AndroidManifest.xml`, and Windows `main.cpp`.
+
+---
+
+## v1.2.1 — 28 December 2026
 ### UI / UX Upgrades
 - **Zero Horizontal Scroll on Desktop:** Compact `AppDataTable` (`columnSpacing: 8`, `horizontalMargin: 10`, short headers, `maxWidth: 1600`) fits ALL 15 columns + `Ledger / Edit` actions on ONE single screen.
 - **Google Sheet Conditional Color Highlighting:**

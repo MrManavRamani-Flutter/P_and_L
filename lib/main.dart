@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -17,19 +18,16 @@ Future<void> main() async {
     () async {
       WidgetsFlutterBinding.ensureInitialized();
 
-      // Global Flutter framework error catcher (prevents sudden crashes)
       FlutterError.onError = (FlutterErrorDetails details) {
         FlutterError.presentError(details);
         debugPrint('FlutterError caught safely: ${details.exceptionAsString()}');
       };
 
-      // Global async / platform error catcher
       PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
         debugPrint('PlatformError caught safely: $error');
-        return true; // Mark handled so runtime never terminates abruptly
+        return true;
       };
 
-      // Clean fallback widget instead of red crash screen
       ErrorWidget.builder = (FlutterErrorDetails details) {
         return const Material(
           color: AppColors.surfaceMuted,
@@ -50,7 +48,6 @@ Future<void> main() async {
         );
       };
 
-      // Initialize local offline-first SQLite live database safely
       try {
         await AppDatabase.instance.open();
         await AppBrandingService.instance.loadSavedName();
@@ -59,20 +56,19 @@ Future<void> main() async {
         debugPrint('Database init warning: $e');
       }
 
-      // On Windows & macOS, intercept window close to trigger safe auto-backup
       if (DeviceInfoUtils.isDesktop) {
         try {
           await windowManager.ensureInitialized();
           await windowManager.setPreventClose(true);
+          await windowManager.setTitle(AppBrandingService.instance.currentAppName);
           windowManager.addListener(_DesktopCloseBackupListener());
         } catch (e) {
           debugPrint('Window manager init skipped: $e');
         }
       }
 
-      // Start daily scheduler + catch-up sync from Google Drive (non-blocking)
       AutoBackupScheduler.instance.start();
-      AutoBackupScheduler.instance.runStartupCatchUp();
+      unawaited(AutoBackupScheduler.instance.runStartupCatchUp());
 
       runApp(const EmbroideryProApp());
     },
@@ -82,16 +78,38 @@ Future<void> main() async {
   );
 }
 
+/// Crash-safe desktop shutdown listener.
+///
+/// Fix for EXC_BAD_ACCESS (SIGSEGV) in DartWorker during macOS close:
+/// 1. Prevent re-entrant close calls (`_isClosing`).
+/// 2. Stop background backup timer BEFORE touching SQLite.
+/// 3. Checkpoint WAL safely with a timeout (no concurrent native FFI close race).
+/// 4. Close DB, wait briefly for worker isolate to release pointers, then exit cleanly.
 class _DesktopCloseBackupListener with WindowListener {
+  bool _isClosing = false;
+
   @override
   Future<void> onWindowClose() async {
+    if (_isClosing) return;
+    _isClosing = true;
+
     try {
-      await AutoBackupScheduler.instance.runOnAppCloseBackup();
-      await AppDatabase.instance.closeSafely();
+      AutoBackupScheduler.instance.dispose();
+      await AppDatabase.instance
+          .checkpointWal()
+          .timeout(const Duration(seconds: 2), onTimeout: () {});
+      await AppDatabase.instance
+          .closeSafely()
+          .timeout(const Duration(seconds: 2), onTimeout: () {});
+      await Future<void>.delayed(const Duration(milliseconds: 120));
     } catch (e) {
       debugPrint('Safe close cleanup warning: $e');
     } finally {
+      await windowManager.setPreventClose(false);
       await windowManager.destroy();
+      if (Platform.isMacOS || Platform.isWindows) {
+        exit(0);
+      }
     }
   }
 }

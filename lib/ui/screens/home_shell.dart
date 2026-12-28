@@ -6,6 +6,7 @@ import '../../services/branding/app_branding_service.dart';
 import 'backup_sync_screen.dart';
 import 'data_preview_screen.dart';
 import 'emb_screen.dart';
+import 'help_screen.dart';
 import 'inventory_screen.dart';
 import 'inward_sales_screen.dart';
 import 'recycle_bin_screen.dart';
@@ -63,6 +64,11 @@ class _HomeShellState extends State<HomeShell> {
       label: 'Trash',
     ),
     NavigationDestination(
+      icon: Icon(Icons.help_outline),
+      selectedIcon: Icon(Icons.help),
+      label: 'Help',
+    ),
+    NavigationDestination(
       icon: Icon(Icons.settings_outlined),
       selectedIcon: Icon(Icons.settings),
       label: AppStrings.navSettings,
@@ -78,6 +84,7 @@ class _HomeShellState extends State<HomeShell> {
       4 => const DataPreviewScreen(),
       5 => const BackupSyncScreen(),
       6 => const RecycleBinScreen(),
+      7 => const HelpScreen(),
       _ => SettingsScreen(onLockNow: widget.onLockNow),
     };
   }

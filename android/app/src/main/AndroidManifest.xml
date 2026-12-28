@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
-        android:label="embroidery_pro"
+        android:label="OM MAVTAR Stock &amp; P&amp;L"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

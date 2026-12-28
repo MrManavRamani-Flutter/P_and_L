@@ -19,8 +19,12 @@ class AppDatabase {
 
   Database? _db;
   String? _dbPath;
+  bool _isClosing = false;
 
   Future<Database> get database async {
+    if (_isClosing) {
+      throw StateError('Database is shutting down safely.');
+    }
     if (_db != null && _db!.isOpen) return _db!;
     return open();
   }
@@ -103,8 +107,12 @@ class AppDatabase {
 
   /// Flushes WAL journal pages safely before copying/backing up.
   Future<void> checkpointWal() async {
-    final db = await database;
-    await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE);');
+    if (_isClosing || _db == null || !_db!.isOpen) return;
+    try {
+      await _db!.rawQuery('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch (_) {
+      // Safe no-op if already closing or read-only.
+    }
   }
 
   /// Creates a clean, consistent, standalone snapshot using SQLite VACUUM INTO.
@@ -137,13 +145,21 @@ class AppDatabase {
     }
   }
 
-  /// Safely checkpoints and closes live DB (required before atomic restore).
+  /// Safely checkpoints and closes live DB (required before atomic restore/exit).
   Future<void> closeSafely() async {
-    if (_db != null && _db!.isOpen) {
-      await _db!.rawQuery('PRAGMA wal_checkpoint(TRUNCATE);');
-      await _db!.close();
+    if (_isClosing) return;
+    _isClosing = true;
+    try {
+      if (_db != null && _db!.isOpen) {
+        await _db!.rawQuery('PRAGMA wal_checkpoint(TRUNCATE);');
+        await _db!.close();
+      }
+    } catch (_) {
+      // Ignore already-closed native handle errors during shutdown.
+    } finally {
+      _db = null;
+      _isClosing = false;
     }
-    _db = null;
   }
 
   /// Opens an arbitrary snapshot DB (for read-only archive inspection or merge).
