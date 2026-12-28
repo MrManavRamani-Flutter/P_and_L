@@ -230,7 +230,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
     return AppPageContainer(
       title: 'Stock Master',
-      subtitle: '${_rows.length} SKUs  •  Red = Empty / Reorder  •  Amber = Low / Pending  •  Green = Healthy',
+      subtitle: '${_rows.length} SKUs  •  Tap any card below to filter  •  Red = Out / Requirement  •  Amber = Low / Pending  •  Green = Healthy',
       maxWidth: 1600,
       onRefresh: _load,
       actions: [
@@ -252,24 +252,27 @@ class _InventoryScreenState extends State<InventoryScreen> {
               accentColor: AppColors.profit,
               tintBackground: AppColors.profitBg,
               icon: Icons.inventory_2_outlined,
+              selected: _filter == _StockFilter.all,
               onTap: () => setState(() => _filter = _StockFilter.all),
             ),
             SummaryCard(
-              title: 'Empty Stock (0)',
+              title: 'Out of Stock',
               value: '$emptyCount SKUs',
-              subtitle: '${emptyPct.toStringAsFixed(1)}% empty • Low (1–3): $lowCount SKUs',
+              subtitle: '${emptyPct.toStringAsFixed(1)}% out • Low (1–3): $lowCount SKUs',
               accentColor: emptyCount > 0 ? AppColors.loss : AppColors.profit,
               tintBackground: emptyCount > 0 ? AppColors.lossBg : AppColors.profitBg,
               icon: Icons.error_outline,
+              selected: _filter == _StockFilter.emptyStock,
               onTap: () => setState(() => _filter = _StockFilter.emptyStock),
             ),
             SummaryCard(
-              title: 'Need Reorder',
+              title: 'Requirement',
               value: '$reorderCount SKUs',
               subtitle: 'Total Req: +$reorderTotalPcs pcs (P req > 0)',
               accentColor: reorderCount > 0 ? AppColors.loss : AppColors.profit,
               tintBackground: reorderCount > 0 ? AppColors.lossBg : AppColors.profitBg,
               icon: Icons.warning_amber_rounded,
+              selected: _filter == _StockFilter.reorder,
               onTap: () => setState(() => _filter = _StockFilter.reorder),
             ),
             SummaryCard(
@@ -279,6 +282,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
               accentColor: AppColors.warning,
               tintBackground: AppColors.warningBg,
               icon: Icons.content_cut_outlined,
+              selected: _filter == _StockFilter.silaiPending,
               onTap: () => setState(() => _filter = _StockFilter.silaiPending),
             ),
             SummaryCard(
@@ -288,20 +292,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
               accentColor: AppColors.info,
               tintBackground: AppColors.infoBg,
               icon: Icons.auto_awesome_outlined,
+              selected: _filter == _StockFilter.embPending,
               onTap: () => setState(() => _filter = _StockFilter.embPending),
             ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.md),
-        Wrap(
-          spacing: AppSpacing.sm,
-          runSpacing: AppSpacing.xs,
-          children: [
-            _filterBtn('All (${_rows.length})', _StockFilter.all),
-            _filterBtn('Empty ($emptyCount)', _StockFilter.emptyStock),
-            _filterBtn('Reorder ($reorderCount)', _StockFilter.reorder),
-            _filterBtn('Silai Pending ($silaiPendCount)', _StockFilter.silaiPending),
-            _filterBtn('EMB Pending ($embPendCount)', _StockFilter.embPending),
           ],
         ),
         const SizedBox(height: AppSpacing.md),
@@ -392,18 +385,5 @@ class _InventoryScreenState extends State<InventoryScreen> {
           ),
       ],
     );
-  }
-
-  Widget _filterBtn(String label, _StockFilter target) {
-    final active = _filter == target;
-    return active
-        ? AppPrimaryButton(
-            label: label,
-            onPressed: () => setState(() => _filter = target),
-          )
-        : AppSecondaryButton(
-            label: label,
-            onPressed: () => setState(() => _filter = target),
-          );
   }
 }

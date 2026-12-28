@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
+import '../../services/branding/app_preferences_service.dart';
 import 'app_buttons.dart';
 import 'app_status_badge.dart';
 import 'app_text_field.dart';
@@ -75,6 +76,7 @@ class AppDataTable extends StatefulWidget {
 
 class _AppDataTableState extends State<AppDataTable> {
   final _searchCtrl = TextEditingController();
+  final _rowsCtrl = TextEditingController();
   late int _rowsPerPage;
   int _currentPage = 0;
   int? _sortColumnIndex;
@@ -84,14 +86,36 @@ class _AppDataTableState extends State<AppDataTable> {
   @override
   void initState() {
     super.initState();
-    _rowsPerPage = widget.rowsPerPageOptions.contains(widget.initialRowsPerPage)
-        ? widget.initialRowsPerPage
-        : widget.rowsPerPageOptions.first;
+    _rowsPerPage = AppPreferencesService.instance.defaultRowsPerPage;
+    _rowsCtrl.text = _rowsPerPage.toString();
+    AppPreferencesService.instance.defaultRowsNotifier.addListener(_onGlobalRowsChanged);
+  }
+
+  void _onGlobalRowsChanged() {
+    final globalVal = AppPreferencesService.instance.defaultRowsPerPage;
+    if (!mounted || globalVal == _rowsPerPage) return;
+    setState(() {
+      _rowsPerPage = globalVal;
+      _rowsCtrl.text = globalVal.toString();
+      _currentPage = 0;
+    });
+  }
+
+  void _applyCustomRows(String raw) {
+    final parsed = int.tryParse(raw.trim());
+    if (parsed == null || parsed < 1) return;
+    final clamped = parsed.clamp(1, 500);
+    setState(() {
+      _rowsPerPage = clamped;
+      _currentPage = 0;
+    });
   }
 
   @override
   void dispose() {
+    AppPreferencesService.instance.defaultRowsNotifier.removeListener(_onGlobalRowsChanged);
     _searchCtrl.dispose();
+    _rowsCtrl.dispose();
     super.dispose();
   }
 
@@ -196,22 +220,34 @@ class _AppDataTableState extends State<AppDataTable> {
                           },
                         ),
                       if (widget.enablePagination)
-                        SizedBox(
-                          width: 140,
-                          child: AppDropdownField<int>(
-                            label: 'Rows / Page',
-                            value: _rowsPerPage,
-                            items: widget.rowsPerPageOptions
-                                .map((n) => DropdownMenuItem(value: n, child: Text('$n rows')))
-                                .toList(),
-                            onChanged: (val) {
-                              if (val == null) return;
-                              setState(() {
-                                _rowsPerPage = val;
-                                _currentPage = 0;
-                              });
-                            },
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            SizedBox(
+                              width: 112,
+                              child: AppTextField(
+                                controller: _rowsCtrl,
+                                label: 'Rows / Page',
+                                hint: 'e.g. 20',
+                                keyboardType: TextInputType.number,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: _applyCustomRows,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            PopupMenuButton<int>(
+                              tooltip: 'Quick Rows / Page',
+                              icon: const Icon(Icons.arrow_drop_down_circle_outlined),
+                              onSelected: (val) {
+                                _rowsCtrl.text = val.toString();
+                                _applyCustomRows(val.toString());
+                              },
+                              itemBuilder: (ctx) => widget.rowsPerPageOptions
+                                  .map((n) => PopupMenuItem(value: n, child: Text('$n rows')))
+                                  .toList(),
+                            ),
+                          ],
                         ),
                     ],
                   ),

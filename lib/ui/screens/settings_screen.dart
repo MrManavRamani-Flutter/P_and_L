@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
 import '../../services/branding/app_branding_service.dart';
+import '../../services/branding/app_preferences_service.dart';
 import '../../services/branding/app_theme_service.dart';
 import '../../services/security/app_lock_service.dart';
 import '../widgets/widgets.dart';
@@ -20,6 +21,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _appNameCtrl = TextEditingController();
+  final _defaultRowsCtrl = TextEditingController();
   final _pinCtrl = TextEditingController();
   final _questionCtrl = TextEditingController(text: 'What is your factory city name?');
   final _answerCtrl = TextEditingController();
@@ -33,12 +35,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _appNameCtrl.text = AppBrandingService.instance.currentAppName;
+    _defaultRowsCtrl.text = AppPreferencesService.instance.defaultRowsPerPage.toString();
     _load();
   }
 
   @override
   void dispose() {
     _appNameCtrl.dispose();
+    _defaultRowsCtrl.dispose();
     _pinCtrl.dispose();
     _questionCtrl.dispose();
     _answerCtrl.dispose();
@@ -55,6 +59,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _lockEnabled = enabled;
       _hasPin = hasPin;
     });
+  }
+
+  Future<void> _saveDefaultRows([int? preset]) async {
+    final parsed = preset ?? int.tryParse(_defaultRowsCtrl.text.trim());
+    if (parsed == null || parsed < 1 || parsed > 500) {
+      AppSnackbar.warning(context, 'Enter a valid row count between 1 and 500.');
+      return;
+    }
+    _defaultRowsCtrl.text = parsed.toString();
+    await AppPreferencesService.instance.setDefaultRowsPerPage(parsed);
+    if (!mounted) return;
+    AppSnackbar.success(context, 'Default table rows set to $parsed across all screens!');
   }
 
   Future<void> _saveAppName() async {
@@ -220,6 +236,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onPressed: _resetAppName,
                   ),
                 ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        AppSectionCard(
+          title: 'Default Table Rows / Page',
+          subtitle: 'Applies globally to every table (Stock, In/Sale, Silai, EMB, Export)',
+          icon: Icons.table_rows_outlined,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                crossAxisAlignment: WrapCrossAlignment.end,
+                children: [
+                  SizedBox(
+                    width: 180,
+                    child: AppTextField(
+                      controller: _defaultRowsCtrl,
+                      label: 'Custom Row Count (1–500)',
+                      hint: 'e.g. 20',
+                      prefixIcon: Icons.format_list_numbered,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _saveDefaultRows(),
+                    ),
+                  ),
+                  AppPrimaryButton(
+                    label: 'Save Count',
+                    icon: Icons.save_outlined,
+                    onPressed: () => _saveDefaultRows(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                children: [10, 25, 50, 100].map((n) {
+                  return AppSecondaryButton(
+                    label: '$n rows',
+                    onPressed: () => _saveDefaultRows(n),
+                  );
+                }).toList(),
               ),
             ],
           ),

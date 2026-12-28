@@ -15,6 +15,7 @@ class SummaryCard extends StatelessWidget {
   final Color? tintBackground;
   final IconData icon;
   final VoidCallback? onTap;
+  final bool selected;
 
   const SummaryCard({
     super.key,
@@ -25,6 +26,7 @@ class SummaryCard extends StatelessWidget {
     this.tintBackground,
     required this.icon,
     this.onTap,
+    this.selected = false,
   });
 
   @override
@@ -100,6 +102,13 @@ class SummaryCard extends StatelessWidget {
     );
 
     return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        side: BorderSide(
+          color: selected ? accentColor : theme.dividerColor,
+          width: selected ? 2.0 : 1.0,
+        ),
+      ),
       child: onTap == null
           ? cardBody
           : InkWell(

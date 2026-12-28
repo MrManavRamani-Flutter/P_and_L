@@ -149,8 +149,8 @@ class _DataPreviewScreenState extends State<DataPreviewScreen> {
       final matchesQ = _matchesQuery([r.sku.skuCode, r.sku.styleCode, r.sku.size]);
       if (!matchesQ) return false;
       return switch (_statusFilter) {
-        'Empty Stock' => r.officeInventory <= 0,
-        'Need Reorder' => r.productionRequirement > 0,
+        'Out of Stock' => r.officeInventory <= 0,
+        'Requirement' => r.productionRequirement > 0,
         'Silai Pending' => r.silaiPending > 0,
         'EMB Pending' => r.embPending > 0,
         _ => true,
@@ -443,8 +443,8 @@ class _DataPreviewScreenState extends State<DataPreviewScreen> {
     return switch (_selectedSheet) {
       ExportSheetOption.inventoryData => const [
           'All',
-          'Empty Stock',
-          'Need Reorder',
+          'Out of Stock',
+          'Requirement',
           'Silai Pending',
           'EMB Pending',
         ],
