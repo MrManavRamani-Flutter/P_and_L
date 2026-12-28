@@ -11,6 +11,7 @@ class SilaiProgram {
   static const String colSkuCode = 'sku_code';
   static const String colGivenDate = 'given_date';
   static const String colQty = 'qty';
+  static const String colRepairingQty = 'repairing_qty';
   static const String colNotes = 'notes';
   static const String colDeviceId = 'device_id';
   static const String colCreatedAt = 'created_at';
@@ -26,6 +27,7 @@ class SilaiProgram {
   final String skuCode;
   final String givenDate;
   final int qty;
+  final int repairingQty;
   final String? notes;
   final String deviceId;
   final String createdAt;
@@ -42,6 +44,7 @@ class SilaiProgram {
     required this.skuCode,
     required this.givenDate,
     required this.qty,
+    this.repairingQty = 0,
     this.notes,
     required this.deviceId,
     required this.createdAt,
@@ -59,6 +62,7 @@ class SilaiProgram {
         colSkuCode: skuCode,
         colGivenDate: givenDate,
         colQty: qty,
+        colRepairingQty: repairingQty,
         colNotes: notes,
         colDeviceId: deviceId,
         colCreatedAt: createdAt,
@@ -76,6 +80,7 @@ class SilaiProgram {
         skuCode: m[colSkuCode] as String,
         givenDate: m[colGivenDate] as String,
         qty: (m[colQty] as num).toInt(),
+        repairingQty: (m[colRepairingQty] as num?)?.toInt() ?? 0,
         notes: m[colNotes] as String?,
         deviceId: m[colDeviceId] as String,
         createdAt: m[colCreatedAt] as String,

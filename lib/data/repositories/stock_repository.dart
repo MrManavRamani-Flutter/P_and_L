@@ -407,6 +407,7 @@ class StockRepository {
     required int timelineDays,
     required String skuCode,
     required int qty,
+    int repairingQty = 0,
     String? notes,
   }) async {
     final db = await AppDatabase.instance.database;
@@ -421,6 +422,7 @@ class StockRepository {
       skuCode: skuCode.trim().toUpperCase(),
       givenDate: AppDateUtils.toIsoDate(proDate),
       qty: qty,
+      repairingQty: repairingQty < 0 ? 0 : repairingQty,
       notes: notes?.trim(),
       deviceId: DeviceInfoUtils.deviceId,
       createdAt: now,
@@ -577,6 +579,7 @@ class StockRepository {
     required int timelineDays,
     required String skuCode,
     required int qty,
+    int repairingQty = 0,
     String? notes,
   }) async {
     final db = await AppDatabase.instance.database;
@@ -590,6 +593,7 @@ class StockRepository {
         'timeline_days': timelineDays,
         'sku_code': skuCode.trim().toUpperCase(),
         'qty': qty,
+        'repairing_qty': repairingQty < 0 ? 0 : repairingQty,
         'notes': notes?.trim(),
         'updated_at': AppDateUtils.nowIsoUtc(),
         'device_id': DeviceInfoUtils.deviceId,
@@ -598,6 +602,48 @@ class StockRepository {
       whereArgs: [silaiUuid],
     );
   }
+
+  Future<void> updateSilaiRepairingQty({
+    required String silaiUuid,
+    required int repairingQty,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      SilaiProgram.tableName,
+      {
+        'repairing_qty': repairingQty < 0 ? 0 : repairingQty,
+        'updated_at': AppDateUtils.nowIsoUtc(),
+        'device_id': DeviceInfoUtils.deviceId,
+      },
+      where: 'silai_uuid = ?',
+      whereArgs: [silaiUuid],
+    );
+  }
+
+  Future<void> updateSilaiLot({
+    required String lotUuid,
+    required int receivedQty,
+    required DateTime receivedDate,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      SilaiLot.tableName,
+      {
+        'received_qty': receivedQty < 0 ? 0 : receivedQty,
+        'received_date': AppDateUtils.toIsoDate(receivedDate),
+        'updated_at': AppDateUtils.nowIsoUtc(),
+        'device_id': DeviceInfoUtils.deviceId,
+      },
+      where: 'lot_uuid = ?',
+      whereArgs: [lotUuid],
+    );
+  }
+
+  Future<void> deleteSilaiLot(String lotUuid) => softDeleteRecord(
+        table: SilaiLot.tableName,
+        idColumn: 'lot_uuid',
+        idValue: lotUuid,
+      );
 
   Future<void> softDeleteRecord({
     required String table,

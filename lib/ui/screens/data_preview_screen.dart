@@ -279,6 +279,8 @@ class _DataPreviewScreenState extends State<DataPreviewScreen> {
         'Given Qty',
         'Total Received',
         'Lots Count',
+        'Last Lot Date',
+        'Repairing Qty',
         'Pending Qty',
         'Notes / Remark',
       ],
@@ -293,6 +295,8 @@ class _DataPreviewScreenState extends State<DataPreviewScreen> {
                 '${s.program.qty}',
                 '${s.totalReceived}',
                 '${s.lots.length}',
+                s.lots.isNotEmpty ? s.lots.last.receivedDate : '',
+                '${s.program.repairingQty}',
                 '${s.pendingQty}',
                 s.program.notes ?? '',
               ])

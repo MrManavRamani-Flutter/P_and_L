@@ -81,6 +81,14 @@ class AppDatabase {
         for (final sql in DatabaseSchema.part1StockStatements) {
           await db.execute(sql);
         }
+        // Safe non-destructive migration for Repairing Qty column in Silai Program.
+        try {
+          await db.execute(
+            'ALTER TABLE silai_programs ADD COLUMN repairing_qty INTEGER NOT NULL DEFAULT 0;',
+          );
+        } catch (_) {
+          // Column already exists — safe no-op.
+        }
       },
     );
     return _db!;

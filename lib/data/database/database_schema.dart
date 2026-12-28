@@ -242,6 +242,7 @@ class DatabaseSchema {
       sku_code TEXT NOT NULL,
       given_date TEXT NOT NULL,
       qty INTEGER NOT NULL,
+      repairing_qty INTEGER NOT NULL DEFAULT 0,
       notes TEXT,
       device_id TEXT NOT NULL,
       created_at TEXT NOT NULL,
