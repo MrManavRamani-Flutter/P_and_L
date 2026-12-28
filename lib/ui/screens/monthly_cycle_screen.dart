@@ -1,0 +1,362 @@
+import 'package:flutter/material.dart';
+
+import '../../core/theme/theme.dart';
+import '../../core/utils/money_utils.dart';
+import '../../services/inventory/monthly_cycle_service.dart';
+import '../widgets/widgets.dart';
+
+/// Monthly Stock Closing & Rollover Cycle + Year-Wise History Screen.
+///
+/// Workflow:
+/// - Select a month (e.g. **`Dec, 2026`**) and click **"Close Month & Roll Over"**.
+/// - Saves a permanent snapshot sheet (`Dec, 2026`) in SQLite + exports a
+///   styled Excel workbook (`OM_MAVTAR_STOCK_Dec_2026.xlsx`) into `OM_MAVTAR_Backups`.
+/// - Automatically sets **`Jan, 2027` Opening Stock = `Dec, 2026` Closing Office Inventory**!
+/// - Browse **Year-Wise Totals** & **Month-by-Month Sheets** anytime.
+class MonthlyCycleScreen extends StatefulWidget {
+  const MonthlyCycleScreen({super.key});
+
+  @override
+  State<MonthlyCycleScreen> createState() => _MonthlyCycleScreenState();
+}
+
+class _MonthlyCycleScreenState extends State<MonthlyCycleScreen> {
+  final _service = MonthlyCycleService.instance;
+
+  int _closeYear = DateTime.now().year;
+  int _closeMonth = DateTime.now().month;
+  int _selectedYearFilter = DateTime.now().year;
+
+  List<int> _years = [];
+  List<MonthlyPeriodSummary> _periods = [];
+  MonthlyPeriodSummary? _activeSheet;
+  List<MonthlySkuSnapshot> _activeRows = [];
+
+  bool _loading = true;
+  bool _busy = false;
+
+  static const List<String> _monthNames = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final years = await _service.getAvailableYears();
+    final safeYear = years.contains(_selectedYearFilter) ? _selectedYearFilter : years.first;
+    final periods = await _service.getAllPeriodSummaries(yearFilter: safeYear);
+
+    MonthlyPeriodSummary? active = _activeSheet;
+    List<MonthlySkuSnapshot> activeRows = [];
+    if (active != null && periods.any((p) => p.periodKey == active!.periodKey)) {
+      active = periods.firstWhere((p) => p.periodKey == active!.periodKey);
+      activeRows = await _service.getSnapshotsForPeriod(active.periodKey);
+    } else if (periods.isNotEmpty) {
+      active = periods.first;
+      activeRows = await _service.getSnapshotsForPeriod(active.periodKey);
+    } else {
+      active = null;
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _years = years;
+      _selectedYearFilter = safeYear;
+      _periods = periods;
+      _activeSheet = active;
+      _activeRows = activeRows;
+      _loading = false;
+    });
+  }
+
+  Future<void> _performCloseMonth() async {
+    final currentLabel = MonthlyCycleService.formatPeriodLabel(_closeYear, _closeMonth);
+    final next = MonthlyCycleService.nextMonth(_closeYear, _closeMonth);
+    final nextLabel = MonthlyCycleService.formatPeriodLabel(next.year, next.month);
+
+    final ok = await AppConfirmDialog.show(
+      context,
+      title: 'Close "$currentLabel" & Start "$nextLabel"?',
+      message:
+          'This will:\n1. Save the complete "$currentLabel" stock snapshot.\n2. Automatically set "$nextLabel" Opening Stock = "$currentLabel" Closing Office Inventory.\n3. Save an uninstall-safe Excel copy in OM_MAVTAR_Backups/Monthly_Sheets/$_closeYear/.',
+      confirmLabel: 'Close & Roll Over',
+    );
+    if (!ok) return;
+
+    setState(() => _busy = true);
+    try {
+      final result = await _service.closeMonthAndRollover(
+        year: _closeYear,
+        month: _closeMonth,
+      );
+      _selectedYearFilter = _closeYear;
+      _activeSheet = result.summary;
+      await _load();
+      if (!mounted) return;
+      AppSnackbar.success(
+        context,
+        '✓ "$currentLabel" closed (${result.summary.skuCount} SKUs). "$nextLabel" Opening Stock updated!',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      AppSnackbar.error(context, 'Month closing failed: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openPeriodSheet(MonthlyPeriodSummary period) async {
+    final rows = await _service.getSnapshotsForPeriod(period.periodKey);
+    if (!mounted) return;
+    setState(() {
+      _activeSheet = period;
+      _activeRows = rows;
+    });
+  }
+
+  Future<void> _exportPeriod(MonthlyPeriodSummary period) async {
+    try {
+      final file = await _service.exportMonthWithSaveDialog(
+        periodKey: period.periodKey,
+        periodLabel: period.periodLabel,
+      );
+      if (!mounted || file == null) return;
+      AppSnackbar.success(context, 'Exported "${period.periodLabel}": ${file.path}');
+    } catch (e) {
+      if (!mounted) return;
+      AppSnackbar.error(context, 'Export failed: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final currentLabel = MonthlyCycleService.formatPeriodLabel(_closeYear, _closeMonth);
+    final next = MonthlyCycleService.nextMonth(_closeYear, _closeMonth);
+    final nextLabel = MonthlyCycleService.formatPeriodLabel(next.year, next.month);
+
+    final yrFresh = _periods.fold<int>(0, (s, p) => s + p.freshInward);
+    final yrReturn = _periods.fold<int>(0, (s, p) => s + p.returnInward);
+    final yrOutward = _periods.fold<int>(0, (s, p) => s + p.outwardSale);
+    final yrLatestClosing = _periods.isNotEmpty ? _periods.first.closingStock : 0;
+
+    return AppPageContainer(
+      title: 'Monthly Closing & Year-Wise Sheets',
+      subtitle: 'Auto-rollover: Last month closing Office Inventory → Next month Opening Stock',
+      maxWidth: 1600,
+      onRefresh: _load,
+      children: [
+        AppSectionCard(
+          title: 'Close Month & Generate New Sheet',
+          subtitle: '"$currentLabel" ka Office Inventory → "$nextLabel" ka Opening Stock ban jaayega',
+          icon: Icons.calendar_month_outlined,
+          child: Wrap(
+            spacing: AppSpacing.md,
+            runSpacing: AppSpacing.sm,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            children: [
+              SizedBox(
+                width: 170,
+                child: AppDropdownField<int>(
+                  label: 'Month',
+                  value: _closeMonth,
+                  items: List.generate(
+                    12,
+                    (i) => DropdownMenuItem(value: i + 1, child: Text(_monthNames[i])),
+                  ),
+                  onChanged: (v) => setState(() => _closeMonth = v ?? _closeMonth),
+                ),
+              ),
+              SizedBox(
+                width: 130,
+                child: AppDropdownField<int>(
+                  label: 'Year',
+                  value: _closeYear,
+                  items: [
+                    for (var y = DateTime.now().year - 1; y <= DateTime.now().year + 3; y++)
+                      DropdownMenuItem(value: y, child: Text('$y')),
+                  ],
+                  onChanged: (v) => setState(() => _closeYear = v ?? _closeYear),
+                ),
+              ),
+              AppPrimaryButton(
+                label: 'Close $currentLabel → $nextLabel',
+                icon: Icons.check_circle_outline,
+                isLoading: _busy,
+                onPressed: _busy ? null : _performCloseMonth,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        ResponsiveGrid(
+          minItemWidth: 200,
+          maxColumns: 4,
+          children: [
+            SummaryCard(
+              title: 'Year $_selectedYearFilter Fresh Inward',
+              value: '$yrFresh pcs',
+              subtitle: '${_periods.length} closed months',
+              accentColor: AppColors.profit,
+              tintBackground: AppColors.profitBg,
+              icon: Icons.move_to_inbox_outlined,
+            ),
+            SummaryCard(
+              title: 'Year $_selectedYearFilter Return Inward',
+              value: '$yrReturn pcs',
+              subtitle: 'Total customer returns',
+              accentColor: AppColors.warning,
+              tintBackground: AppColors.warningBg,
+              icon: Icons.assignment_return_outlined,
+            ),
+            SummaryCard(
+              title: 'Year $_selectedYearFilter Outward Sale',
+              value: '$yrOutward pcs',
+              subtitle: 'Across all 12 portals',
+              accentColor: isDark ? const Color(0xFF93C5FD) : AppColors.navyPrimary,
+              icon: Icons.shopping_bag_outlined,
+            ),
+            SummaryCard(
+              title: 'Latest Closing Stock',
+              value: '$yrLatestClosing pcs',
+              subtitle: _periods.isNotEmpty ? _periods.first.periodLabel : 'No closed month yet',
+              accentColor: AppColors.info,
+              tintBackground: AppColors.infoBg,
+              icon: Icons.inventory_2_outlined,
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        AppSectionCard(
+          title: 'Year-Wise Monthly Sheets ($_selectedYearFilter)',
+          icon: Icons.view_list_outlined,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 150,
+                child: AppDropdownField<int>(
+                  label: 'Filter Year',
+                  value: _selectedYearFilter,
+                  items: _years.map((y) => DropdownMenuItem(value: y, child: Text('$y'))).toList(),
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setState(() => _selectedYearFilter = v);
+                    _load();
+                  },
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              if (_periods.isEmpty)
+                const AppEmptyState(
+                  icon: Icons.calendar_today_outlined,
+                  title: 'No Closed Monthly Sheets Yet',
+                  message:
+                      'Select a month above and click "Close Month" to generate your first permanent monthly sheet (e.g. Dec, 2026) and roll over opening stock to next month.',
+                )
+              else
+                AppDataTable(
+                  columnSpacing: 14,
+                  horizontalMargin: 12,
+                  columns: const [
+                    'Month\nSheet',
+                    'SKUs',
+                    'Opening\nStock',
+                    'Fresh\nInward',
+                    'Return\nInward',
+                    'Outward\nSale',
+                    'Closing\nInventory',
+                    'Valuation\n2026',
+                    'View /\nExport',
+                  ],
+                  rows: _periods.map((p) {
+                    final selected = _activeSheet?.periodKey == p.periodKey;
+                    return [
+                      Text(
+                        p.periodLabel,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: selected
+                              ? (isDark ? const Color(0xFF93C5FD) : AppColors.navyPrimary)
+                              : null,
+                        ),
+                      ),
+                      Text('${p.skuCount}'),
+                      Text('${p.openingStock}'),
+                      Text('${p.freshInward}'),
+                      Text('${p.returnInward}'),
+                      Text('${p.outwardSale}'),
+                      AppStatusBadge(label: '${p.closingStock}', tone: AppStatusTone.success),
+                      Text(MoneyUtils.formatPaise(p.valuation2026Paise)),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AppSecondaryButton(
+                            label: 'View',
+                            onPressed: () => _openPeriodSheet(p),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton(
+                            tooltip: 'Export ${p.periodLabel} Excel',
+                            icon: const Icon(Icons.download_outlined, size: 20),
+                            onPressed: () => _exportPeriod(p),
+                          ),
+                        ],
+                      ),
+                    ];
+                  }).toList(),
+                ),
+            ],
+          ),
+        ),
+        if (_activeSheet != null && _activeRows.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.lg),
+          AppSectionCard(
+            title: 'Sheet Snapshot: ${_activeSheet!.periodLabel} (${_activeRows.length} SKUs)',
+            subtitle: 'Immutable closing snapshot — exact data saved at month-end',
+            icon: Icons.table_chart_outlined,
+            child: AppDataTable(
+              minWidth: 920,
+              columnSpacing: 14,
+              horizontalMargin: 12,
+              columns: const [
+                'SKU',
+                'Opening\nStock',
+                'Fresh\nInward',
+                'Return\nInward',
+                'Outward\nSale',
+                'Closing\nInventory',
+                'Silai\nPending',
+                'EMB\nPending',
+                'Valuation\n2026',
+              ],
+              rows: _activeRows.map((x) {
+                return [
+                  Text(x.skuCode, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text('${x.openingStock}'),
+                  Text('${x.freshInward}'),
+                  Text('${x.returnInward}'),
+                  Text('${x.outwardSale}'),
+                  AppStatusBadge(
+                    label: '${x.closingStock}',
+                    tone: x.closingStock <= 0 ? AppStatusTone.danger : AppStatusTone.success,
+                  ),
+                  Text('${x.silaiPending}'),
+                  Text('${x.embPending}'),
+                  Text(MoneyUtils.formatPaise(x.valuation2026Paise)),
+                ];
+              }).toList(),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}

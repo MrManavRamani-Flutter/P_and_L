@@ -287,6 +287,28 @@ class DatabaseSchema {
     'CREATE INDEX IF NOT EXISTS idx_silai_sku ON silai_programs(sku_code);',
     'CREATE INDEX IF NOT EXISTS idx_lot_silai ON silai_lots(silai_uuid);',
     'CREATE INDEX IF NOT EXISTS idx_emb_sku ON emb_programs(sku_code);',
+    '''
+    CREATE TABLE IF NOT EXISTS monthly_stock_snapshots (
+      snapshot_uuid TEXT PRIMARY KEY,
+      period_key TEXT NOT NULL,
+      period_label TEXT NOT NULL,
+      year INTEGER NOT NULL,
+      month INTEGER NOT NULL,
+      sku_code TEXT NOT NULL,
+      opening_stock INTEGER NOT NULL DEFAULT 0,
+      fresh_inward INTEGER NOT NULL DEFAULT 0,
+      return_inward INTEGER NOT NULL DEFAULT 0,
+      outward_sale INTEGER NOT NULL DEFAULT 0,
+      closing_stock INTEGER NOT NULL DEFAULT 0,
+      silai_pending INTEGER NOT NULL DEFAULT 0,
+      emb_pending INTEGER NOT NULL DEFAULT 0,
+      valuation_2026_paise INTEGER NOT NULL DEFAULT 0,
+      closed_at TEXT NOT NULL,
+      UNIQUE(period_key, sku_code)
+    );
+    ''',
+    'CREATE INDEX IF NOT EXISTS idx_snap_period ON monthly_stock_snapshots(period_key);',
+    'CREATE INDEX IF NOT EXISTS idx_snap_year ON monthly_stock_snapshots(year);',
   ];
 
   /// Default P&L Expense Categories seeded on first run.

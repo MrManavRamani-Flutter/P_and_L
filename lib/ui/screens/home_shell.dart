@@ -7,6 +7,7 @@ import 'data_preview_screen.dart';
 import 'emb_screen.dart';
 import 'inventory_screen.dart';
 import 'inward_sales_screen.dart';
+import 'monthly_cycle_screen.dart';
 import 'settings_screen.dart';
 import 'silai_screen.dart';
 
@@ -47,6 +48,11 @@ class _HomeShellState extends State<HomeShell> {
       label: 'EMB',
     ),
     NavigationDestination(
+      icon: Icon(Icons.calendar_month_outlined),
+      selectedIcon: Icon(Icons.calendar_month),
+      label: 'Monthly',
+    ),
+    NavigationDestination(
       icon: Icon(Icons.table_view_outlined),
       selectedIcon: Icon(Icons.table_view),
       label: 'Excel Export',
@@ -64,7 +70,8 @@ class _HomeShellState extends State<HomeShell> {
       1 => const InwardSalesScreen(),
       2 => const SilaiScreen(),
       3 => const EmbScreen(),
-      4 => const DataPreviewScreen(),
+      4 => const MonthlyCycleScreen(),
+      5 => const DataPreviewScreen(),
       _ => SettingsScreen(onLockNow: widget.onLockNow),
     };
   }

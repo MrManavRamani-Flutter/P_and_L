@@ -1,6 +1,7 @@
 import 'package:embroidery_pro/core/utils/date_utils.dart';
 import 'package:embroidery_pro/core/utils/inventory_formulas.dart';
 import 'package:embroidery_pro/core/utils/money_utils.dart';
+import 'package:embroidery_pro/services/inventory/monthly_cycle_service.dart';
 import 'package:embroidery_pro/ui/widgets/app_data_table.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -96,5 +97,15 @@ void main() {
       ),
       27,
     );
+  });
+
+  test('MonthlyCycleService formats Dec, 2026 / Jan, 2027 & year rollover cleanly', () {
+    expect(MonthlyCycleService.formatPeriodLabel(2026, 12), 'Dec, 2026');
+    expect(MonthlyCycleService.formatPeriodLabel(2027, 1), 'Jan, 2027');
+    expect(MonthlyCycleService.formatPeriodKey(2026, 12), '2026-12');
+    expect(MonthlyCycleService.formatPeriodKey(2027, 1), '2027-01');
+    final next = MonthlyCycleService.nextMonth(2026, 12);
+    expect(next.year, 2027);
+    expect(next.month, 1);
   });
 }
