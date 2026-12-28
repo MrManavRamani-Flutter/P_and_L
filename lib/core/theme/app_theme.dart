@@ -45,12 +45,22 @@ class AppTheme {
       displayColor: textPrimary,
     );
 
+    final focusBorderColor = isDark ? const Color(0xFF93C5FD) : primary;
+    final cursorColor = isDark ? Colors.white : const Color(0xFF0F172A);
+
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: bg,
       textTheme: baseText,
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: cursorColor,
+        selectionColor: isDark
+            ? Colors.white.withValues(alpha: 0.24)
+            : primary.withValues(alpha: 0.22),
+        selectionHandleColor: cursorColor,
+      ),
       dividerTheme: DividerThemeData(
         color: border,
         thickness: 1,
@@ -88,8 +98,12 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-          borderSide: BorderSide(color: primary, width: 1.6),
+          borderSide: BorderSide(color: focusBorderColor, width: 1.8),
         ),
+        hintStyle: TextStyle(
+          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+        ),
+        prefixIconColor: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
         labelStyle: TextStyle(color: textSecondary),
         errorMaxLines: 3,
         helperMaxLines: 3,

@@ -58,6 +58,9 @@ class AppTextField extends StatelessWidget {
           maxLines: maxLines,
           readOnly: readOnly,
           onTap: onTap,
+          cursorColor: theme.brightness == Brightness.dark
+              ? Colors.white
+              : const Color(0xFF0F172A),
           style: TextStyle(color: theme.colorScheme.onSurface),
           decoration: InputDecoration(
             hintText: hint,
