@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/theme/theme.dart';
 import '../../core/utils/date_utils.dart';
+import '../../core/utils/inventory_formulas.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/stock_repository.dart';
 import '../widgets/widgets.dart';
@@ -639,11 +640,13 @@ class _SilaiScreenState extends State<SilaiScreen> {
           )
         else
           AppDataTable(
-            minWidth: 1080,
+            minWidth: 1160,
             columnSpacing: 12,
             horizontalMargin: 12,
             columns: const [
               'PRO\nDate',
+              'Given\nDate',
+              'Days\nElapsed',
               'PRO\nNo.',
               'Party\nName',
               'Priority',
@@ -659,8 +662,21 @@ class _SilaiScreenState extends State<SilaiScreen> {
             rows: visible.map((s) {
               final p = s.program;
               final latestLot = s.lots.isNotEmpty ? s.lots.last : null;
+              final givenDt = DateTime.tryParse(p.givenDate) ??
+                  DateTime.tryParse(p.proDate) ??
+                  DateTime.now();
+              final daysElapsed = InventoryFormulas.exactDaysElapsed(givenDt);
+              final daysTone = s.pendingQty <= 0
+                  ? AppStatusTone.success
+                  : daysElapsed > p.timelineDays + 7
+                      ? AppStatusTone.danger
+                      : daysElapsed > p.timelineDays
+                          ? AppStatusTone.warning
+                          : AppStatusTone.info;
               return [
                 Text(p.proDate),
+                Text(p.givenDate),
+                AppStatusBadge(label: '${daysElapsed}d', tone: daysTone),
                 Text(p.proNo),
                 Text(p.partyName),
                 AppStatusBadge(

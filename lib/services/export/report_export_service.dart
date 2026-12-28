@@ -165,6 +165,17 @@ class ReportExportService {
               .value = toCellValue(row[c]);
         }
       }
+
+      // Auto-fit column widths so headers/values never clip in Excel or Numbers.
+      for (var c = 0; c < spec.headers.length; c++) {
+        var maxLen = spec.headers[c].length;
+        for (var r = 0; r < spec.rows.length && r < 200; r++) {
+          if (c < spec.rows[r].length && spec.rows[r][c].length > maxLen) {
+            maxLen = spec.rows[r][c].length;
+          }
+        }
+        sheet.setColumnWidth(c, (maxLen + 3).clamp(11, 32).toDouble());
+      }
     }
 
     final bytes = excel.encode();

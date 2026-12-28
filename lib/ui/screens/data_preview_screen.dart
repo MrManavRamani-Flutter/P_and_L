@@ -271,6 +271,8 @@ class _DataPreviewScreenState extends State<DataPreviewScreen> {
       sheetName: 'silai program',
       headers: const [
         'PRO Date',
+        'Given Date',
+        'Days Elapsed',
         'PRO No.',
         'Party Name',
         'Priority',
@@ -284,23 +286,29 @@ class _DataPreviewScreenState extends State<DataPreviewScreen> {
         'Pending Qty',
         'Notes / Remark',
       ],
-      rows: filtered
-          .map((s) => [
-                s.program.proDate,
-                s.program.proNo,
-                s.program.partyName,
-                s.program.priority,
-                '${s.program.timelineDays}',
-                s.program.skuCode,
-                '${s.program.qty}',
-                '${s.totalReceived}',
-                '${s.lots.length}',
-                s.lots.isNotEmpty ? s.lots.last.receivedDate : '',
-                '${s.program.repairingQty}',
-                '${s.pendingQty}',
-                s.program.notes ?? '',
-              ])
-          .toList(),
+      rows: filtered.map((s) {
+        final givenDt = DateTime.tryParse(s.program.givenDate) ??
+            DateTime.tryParse(s.program.proDate) ??
+            DateTime.now();
+        final days = InventoryFormulas.exactDaysElapsed(givenDt);
+        return [
+          s.program.proDate,
+          s.program.givenDate,
+          '$days',
+          s.program.proNo,
+          s.program.partyName,
+          s.program.priority,
+          '${s.program.timelineDays}',
+          s.program.skuCode,
+          '${s.program.qty}',
+          '${s.totalReceived}',
+          '${s.lots.length}',
+          s.lots.isNotEmpty ? s.lots.last.receivedDate : '',
+          '${s.program.repairingQty}',
+          '${s.pendingQty}',
+          s.program.notes ?? '',
+        ];
+      }).toList(),
     );
   }
 
