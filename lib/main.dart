@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -109,9 +108,6 @@ class _DesktopCloseBackupListener with WindowListener {
     } finally {
       await windowManager.setPreventClose(false);
       await windowManager.destroy();
-      if (Platform.isMacOS || Platform.isWindows) {
-        exit(0);
-      }
     }
   }
 }

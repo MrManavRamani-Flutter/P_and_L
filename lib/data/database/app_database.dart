@@ -47,7 +47,10 @@ class AppDatabase {
   }
 
   Future<Database> open() async {
-    if (DeviceInfoUtils.isDesktop) {
+    // Use `sqflite_common_ffi` ONLY on Windows.
+    // macOS, iOS & Android use native `sqflite` (sqflite_darwin / Android SQLite),
+    // which completely eliminates the sqlite3_mutex_enter SIGSEGV crash on macOS!
+    if (Platform.isWindows) {
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;
     }
@@ -164,7 +167,7 @@ class AppDatabase {
 
   /// Opens an arbitrary snapshot DB (for read-only archive inspection or merge).
   Future<Database> openExternalDb(String filePath, {bool readOnly = true}) {
-    if (DeviceInfoUtils.isDesktop) {
+    if (Platform.isWindows) {
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;
     }
