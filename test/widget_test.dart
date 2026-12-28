@@ -1,0 +1,53 @@
+import 'package:embroidery_pro/core/utils/date_utils.dart';
+import 'package:embroidery_pro/core/utils/money_utils.dart';
+import 'package:embroidery_pro/ui/widgets/app_data_table.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('Production calculation matches Document v2.1 formula exactly', () {
+    final res = MoneyUtils.calculateProduction(
+      totalStitch: 300000,
+      ratePaise: MoneyUtils.rupeesToPaise(1.25),
+      heads: 12,
+    );
+    expect(res.finalStitch, 300.0);
+    expect(res.amountPerHeadPaise, 37500); // ₹375.00
+    expect(res.finalAmountPaise, 450000); // ₹4,500.00
+    expect(res.adjustedRevenuePaise, 450000);
+  });
+
+  test('Rejection and discount reduce adjusted P&L revenue cleanly', () {
+    final res = MoneyUtils.calculateProduction(
+      totalStitch: 300000,
+      ratePaise: 125,
+      heads: 12,
+      discountPaise: 10000, // ₹100.00
+      rejectionPaise: 5000, // ₹50.00
+    );
+    expect(res.adjustedRevenuePaise, 435000); // ₹4,350.00
+  });
+
+  test('Indian Financial Year key resolves properly (Apr–Mar)', () {
+    expect(AppDateUtils.financialYearKey(DateTime(2026, 12, 28)), 'FY2026-27');
+    expect(AppDateUtils.financialYearKey(DateTime(2026, 3, 31)), 'FY2025-26');
+  });
+
+  test('AppDataTable.computeSlice never causes RangeError on empty or shrinking lists', () {
+    final empty = AppDataTable.computeSlice(totalItems: 0, requestedPage: 5, rowsPerPage: 10);
+    expect(empty.safePage, 0);
+    expect(empty.start, 0);
+    expect(empty.end, 0);
+    expect(empty.totalPages, 1);
+
+    final overflowPage = AppDataTable.computeSlice(totalItems: 13, requestedPage: 99, rowsPerPage: 10);
+    expect(overflowPage.safePage, 1);
+    expect(overflowPage.start, 10);
+    expect(overflowPage.end, 13);
+    expect(overflowPage.totalPages, 2);
+
+    final negativePage = AppDataTable.computeSlice(totalItems: 25, requestedPage: -3, rowsPerPage: 10);
+    expect(negativePage.safePage, 0);
+    expect(negativePage.start, 0);
+    expect(negativePage.end, 10);
+  });
+}

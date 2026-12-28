@@ -1,0 +1,59 @@
+import 'package:flutter/material.dart';
+
+import 'core/config/app_config.dart';
+import 'core/theme/app_theme.dart';
+import 'services/security/app_lock_service.dart';
+import 'ui/screens/app_loading_screen.dart';
+import 'ui/screens/home_shell.dart';
+import 'ui/screens/lock_screen.dart';
+
+/// Root app widget with startup Lock Gate.
+///
+/// Session unlock is strictly in-memory, so every time the app is closed and
+/// reopened with Lock enabled, [LockScreen] ALWAYS appears first.
+class EmbroideryProApp extends StatefulWidget {
+  const EmbroideryProApp({super.key});
+
+  @override
+  State<EmbroideryProApp> createState() => _EmbroideryProAppState();
+}
+
+class _EmbroideryProAppState extends State<EmbroideryProApp> {
+  bool _checkingLock = true;
+  bool _needsUnlock = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkLock();
+  }
+
+  Future<void> _checkLock() async {
+    final enabled = await AppLockService.instance.isLockEnabled();
+    final hasPin = await AppLockService.instance.hasPinConfigured();
+    if (!mounted) return;
+    setState(() {
+      _needsUnlock = enabled && hasPin && !AppLockService.instance.isUnlockedThisSession;
+      _checkingLock = false;
+    });
+  }
+
+  void _lockNow() {
+    AppLockService.instance.lockNow();
+    setState(() => _needsUnlock = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: AppConfig.appName,
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light(),
+      home: _checkingLock
+          ? const AppLoadingScreen(message: 'Checking security lock settings...')
+          : _needsUnlock
+              ? LockScreen(onUnlocked: () => setState(() => _needsUnlock = false))
+              : HomeShell(onLockNow: _lockNow),
+    );
+  }
+}

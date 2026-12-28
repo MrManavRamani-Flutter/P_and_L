@@ -1,0 +1,190 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/config/google_drive_config.dart';
+import '../../core/constants/db_constants.dart';
+import '../../core/utils/date_utils.dart';
+import '../../core/utils/device_info_utils.dart';
+import '../../core/utils/hash_utils.dart';
+import '../../data/database/app_database.dart';
+import '../../data/models/backup_record.dart';
+import '../drive/google_drive_service.dart';
+
+/// Safe Backup Engine implementing:
+/// - WAL checkpoint + VACUUM INTO consistent snapshot
+/// - PRAGMA integrity_check
+/// - SHA-256 checksum + manifest.json
+/// - Atomic `.tmp` write & rename
+/// - Offline queue (`PendingUpload/`) for automatic retry
+class BackupService {
+  BackupService._();
+  static final BackupService instance = BackupService._();
+  final _uuid = const Uuid();
+
+  Future<Directory> _subDir(String name) async {
+    final base = await AppDatabase.instance.getAppStorageDir();
+    final dir = Directory(p.join(base.path, name));
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// Creates a verified local snapshot without locking or corrupting live DB.
+  Future<BackupRecord> createVerifiedLocalBackup({
+    required String backupType, // 'daily' | 'device_sync' | 'pre_merge' | 'pre_restore'
+    bool uploadToDrive = false,
+    List<String>? customDriveSegments,
+  }) async {
+    final now = DateTime.now();
+    final ts = AppDateUtils.toFileTimestamp(now);
+    final deviceId = DeviceInfoUtils.deviceId;
+    final backupDir = await _subDir('backups/$backupType');
+    final fileName = '${backupType}_${deviceId}_$ts.db';
+    final tmpPath = p.join(backupDir.path, '$fileName.tmp');
+    final finalPath = p.join(backupDir.path, fileName);
+
+    // 1. Consistent snapshot into .tmp
+    final tmpFile = await AppDatabase.instance.createConsistentSnapshot(tmpPath);
+
+    // 2. Integrity check BEFORE trusting snapshot
+    final isValid = await AppDatabase.instance.verifyIntegrity(tmpFile.path);
+    if (!isValid) {
+      if (await tmpFile.exists()) await tmpFile.delete();
+      throw StateError('Backup integrity check FAILED. Live database was NOT modified.');
+    }
+
+    // 3. Atomic rename .tmp -> final .db
+    if (await File(finalPath).exists()) await File(finalPath).delete();
+    final finalFile = await tmpFile.rename(finalPath);
+
+    // 4. Compute SHA-256 & write sidecar manifest.json
+    final checksum = await HashUtils.sha256OfFile(finalFile);
+    final sizeBytes = await finalFile.length();
+    final manifestFile = File('$finalPath.manifest.json');
+    await manifestFile.writeAsString(jsonEncode({
+      'backup_type': backupType,
+      'device_id': deviceId,
+      'file_name': fileName,
+      'size_bytes': sizeBytes,
+      'sha256': checksum,
+      'created_at': now.toUtc().toIso8601String(),
+    }));
+
+    String? driveFileId;
+    String status = 'local_only';
+    String? errorMsg;
+
+    if (uploadToDrive) {
+      final segments = customDriveSegments ??
+          _defaultDriveSegments(backupType, now);
+      try {
+        final uploaded = await GoogleDriveService.instance.uploadFile(
+          localFile: finalFile,
+          folderSegments: segments,
+        );
+        await GoogleDriveService.instance.uploadFile(
+          localFile: manifestFile,
+          folderSegments: segments,
+        );
+        driveFileId = uploaded.id;
+        status = 'uploaded';
+      } catch (e) {
+        status = 'pending_upload';
+        errorMsg = e.toString();
+        await _queueOfflineUpload(finalFile, manifestFile, segments);
+      }
+    }
+
+    final record = BackupRecord(
+      backupUuid: _uuid.v4(),
+      backupType: backupType,
+      fileName: fileName,
+      localPath: finalFile.path,
+      driveFileId: driveFileId,
+      fileSizeBytes: sizeBytes,
+      sha256Checksum: checksum,
+      status: status,
+      errorMessage: errorMsg,
+      deviceId: deviceId,
+      createdAt: AppDateUtils.nowIsoUtc(),
+    );
+
+    final db = await AppDatabase.instance.database;
+    await db.insert(
+      DbConstants.tableBackupHistory,
+      record.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    return record;
+  }
+
+  List<String> _defaultDriveSegments(String backupType, DateTime dt) {
+    final year = dt.year.toString();
+    final month = dt.month.toString().padLeft(2, '0');
+    switch (backupType) {
+      case 'device_sync':
+        return [GoogleDriveConfig.deviceSyncFolder, DeviceInfoUtils.driveSyncFolderName];
+      case 'daily':
+      default:
+        return [GoogleDriveConfig.dailyFolder, year, month];
+    }
+  }
+
+  Future<void> _queueOfflineUpload(
+    File dbFile,
+    File manifestFile,
+    List<String> segments,
+  ) async {
+    final queueDir = await _subDir('PendingUpload');
+    final jobFile = File(p.join(queueDir.path, '${_uuid.v4()}.job.json'));
+    await jobFile.writeAsString(jsonEncode({
+      'db_path': dbFile.path,
+      'manifest_path': manifestFile.path,
+      'segments': segments,
+      'queued_at': AppDateUtils.nowIsoUtc(),
+    }));
+  }
+
+  /// Retries all queued offline backups once internet / Drive is available.
+  Future<int> flushOfflineQueue() async {
+    final queueDir = await _subDir('PendingUpload');
+    final jobs = queueDir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.job.json'))
+        .toList();
+
+    int uploadedCount = 0;
+    for (final jobFile in jobs) {
+      try {
+        final data = jsonDecode(await jobFile.readAsString()) as Map<String, dynamic>;
+        final dbFile = File(data['db_path'] as String);
+        final manifestFile = File(data['manifest_path'] as String);
+        final segments = (data['segments'] as List).cast<String>();
+
+        if (!await dbFile.exists()) {
+          await jobFile.delete();
+          continue;
+        }
+        await GoogleDriveService.instance.uploadFile(
+          localFile: dbFile,
+          folderSegments: segments,
+        );
+        if (await manifestFile.exists()) {
+          await GoogleDriveService.instance.uploadFile(
+            localFile: manifestFile,
+            folderSegments: segments,
+          );
+        }
+        await jobFile.delete();
+        uploadedCount++;
+      } catch (_) {
+        // Keep job queued for next retry without losing anything.
+      }
+    }
+    return uploadedCount;
+  }
+}
+

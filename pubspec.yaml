@@ -1,0 +1,50 @@
+name: embroidery_pro
+description: Offline-first Embroidery Production, Profit & Loss (P&L), 4-Tier Safe Backup & Merge, and Google Drive Two-Way Sync software (Windows, macOS, Android, iOS ONLY).
+publish_to: 'none'
+version: 1.0.5+5
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Cross-platform SQLite (WAL mode + VACUUM INTO)
+  sqflite: ^2.3.3+1
+  sqflite_common_ffi: ^2.3.3
+  sqlite3_flutter_libs: ^0.5.24
+
+  # Paths, IDs, formatting & hashing
+  path: ^1.9.0
+  path_provider: ^2.1.4
+  uuid: ^4.4.2
+  crypto: ^3.0.3
+  intl: ^0.19.0
+
+  # Google Drive OAuth 2.0 & Drive API v3 (NO Firebase / NO Supabase)
+  googleapis: ^13.2.0
+  googleapis_auth: ^1.6.0
+  google_sign_in: ^6.2.1
+  http: ^1.2.2
+  url_launcher: ^6.3.0
+  flutter_secure_storage: ^9.2.2
+
+  # Excel & PDF reporting (cross-platform pure Dart)
+  excel: ^4.0.6
+  pdf: ^3.11.1
+
+  # Window close hook (Windows & macOS auto-backup on exit)
+  window_manager: ^0.4.2
+
+  # UI icons
+  cupertino_icons: ^1.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+

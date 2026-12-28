@@ -1,0 +1,135 @@
+import 'dart:io';
+import 'package:googleapis/drive/v3.dart' as drive;
+
+import '../../core/config/google_drive_config.dart';
+import 'google_drive_auth_service.dart';
+
+/// Google Drive API v3 Service for visible folder backup, Two-Way DeviceSync,
+/// Weekly/Monthly/Yearly archives, and safe restore downloads.
+class GoogleDriveService {
+  GoogleDriveService._();
+  static final GoogleDriveService instance = GoogleDriveService._();
+
+  static const String _folderMime = 'application/vnd.google-apps.folder';
+
+  Future<drive.DriveApi> _api({bool interactive = false}) async {
+    final client = await GoogleDriveAuthService.instance
+        .getAuthenticatedClient(interactive: interactive);
+    return drive.DriveApi(client);
+  }
+
+  /// Ensures a folder exists under [parentId] and returns its Drive folder ID.
+  Future<String> ensureFolder(String name, {String? parentId, bool interactive = false}) async {
+    final api = await _api(interactive: interactive);
+    final parentQuery = parentId == null ? "'root' in parents" : "'$parentId' in parents";
+    final q = "mimeType = '$_folderMime' and name = '${name.replaceAll("'", "\\'")}' and $parentQuery and trashed = false";
+
+    final existing = await api.files.list(q: q, $fields: 'files(id, name)', spaces: 'drive');
+    if (existing.files != null && existing.files!.isNotEmpty) {
+      return existing.files!.first.id!;
+    }
+
+    final meta = drive.File()
+      ..name = name
+      ..mimeType = _folderMime
+      ..parents = parentId == null ? null : [parentId];
+
+    final created = await api.files.create(meta, $fields: 'id');
+    return created.id!;
+  }
+
+  /// Ensures a nested folder path exists under `EmbroideryProductionBackups/`.
+  /// Example: `['Daily', '2026', '12']` or `['DeviceSync', 'WINDOWS_PC']`.
+  Future<String> ensureBackupPath(List<String> segments, {bool interactive = false}) async {
+    String currentId = await ensureFolder(
+      GoogleDriveConfig.rootFolderName,
+      interactive: interactive,
+    );
+    for (final seg in segments) {
+      currentId = await ensureFolder(seg, parentId: currentId, interactive: interactive);
+    }
+    return currentId;
+  }
+
+  /// Uploads a local verified file into the target Drive folder path.
+  /// Verifies uploaded file size matches local file size (safety check).
+  Future<drive.File> uploadFile({
+    required File localFile,
+    required List<String> folderSegments,
+    String? remoteFileName,
+  }) async {
+    final api = await _api(interactive: false);
+    final folderId = await ensureBackupPath(folderSegments);
+    final fileName = remoteFileName ?? localFile.uri.pathSegments.last;
+    final localSize = await localFile.length();
+
+    final meta = drive.File()
+      ..name = fileName
+      ..parents = [folderId];
+
+    final media = drive.Media(localFile.openRead(), localSize);
+    final uploaded = await api.files.create(
+      meta,
+      uploadMedia: media,
+      $fields: 'id, name, size, md5Checksum, modifiedTime',
+    );
+
+    final remoteSize = int.tryParse(uploaded.size ?? '');
+    if (remoteSize != null && remoteSize != localSize) {
+      throw StateError(
+        'Upload verification failed: size mismatch '
+        '(local=$localSize bytes, drive=$remoteSize bytes).',
+      );
+    }
+    return uploaded;
+  }
+
+  /// Lists backup/sync files in a specific Drive folder (newest first).
+  Future<List<drive.File>> listFilesInPath(List<String> folderSegments) async {
+    final api = await _api(interactive: false);
+    final folderId = await ensureBackupPath(folderSegments);
+    final res = await api.files.list(
+      q: "'$folderId' in parents and trashed = false",
+      orderBy: 'modifiedTime desc',
+      pageSize: 100,
+      $fields: 'files(id, name, size, modifiedTime, md5Checksum)',
+    );
+    return res.files ?? <drive.File>[];
+  }
+
+  /// Lists sub-folder names under `DeviceSync/` (to discover other devices).
+  Future<List<String>> listDeviceSyncFolders() async {
+    final api = await _api(interactive: false);
+    final syncRootId = await ensureBackupPath([GoogleDriveConfig.deviceSyncFolder]);
+    final res = await api.files.list(
+      q: "'$syncRootId' in parents and mimeType = '$_folderMime' and trashed = false",
+      $fields: 'files(id, name)',
+    );
+    return (res.files ?? <drive.File>[])
+        .map((f) => f.name ?? '')
+        .where((n) => n.isNotEmpty)
+        .toList();
+  }
+
+  /// Downloads a Drive file safely to a local temp path before verification.
+  Future<File> downloadFile({
+    required String driveFileId,
+    required String destinationPath,
+  }) async {
+    final api = await _api(interactive: false);
+    final media = await api.files.get(
+      driveFileId,
+      downloadOptions: drive.DownloadOptions.fullMedia,
+    ) as drive.Media;
+
+    final tmpFile = File('$destinationPath.tmp');
+    final sink = tmpFile.openWrite();
+    await media.stream.pipe(sink);
+    await sink.close();
+
+    final finalFile = File(destinationPath);
+    if (await finalFile.exists()) await finalFile.delete();
+    return tmpFile.rename(destinationPath);
+  }
+}
+

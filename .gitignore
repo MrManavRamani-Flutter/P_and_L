@@ -1,0 +1,28 @@
+# Build outputs
+build/
+.dart_tool/
+.packages
+pubspec.lock
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+*.iml
+
+# Flutter generated
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# NEVER commit Google OAuth secrets or local backups!
+credentials.json
+client_secret*.json
+*.db
+*.db-wal
+*.db-shm
+*.tmp
+*.manifest.json
+backups/
+PendingUpload/
+PreRestore_Safety/
+

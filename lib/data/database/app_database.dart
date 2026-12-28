@@ -1,0 +1,146 @@
+import 'dart:io';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import '../../core/constants/db_constants.dart';
+import '../../core/utils/date_utils.dart';
+import '../../core/utils/device_info_utils.dart';
+import 'database_schema.dart';
+
+/// Cross-platform SQLite Live Database Manager.
+///
+/// - Windows & macOS: uses `sqflite_common_ffi`
+/// - Android & iOS:   uses native `sqflite`
+/// - Enables WAL mode for crash safety & consistent `VACUUM INTO` snapshots.
+class AppDatabase {
+  AppDatabase._();
+  static final AppDatabase instance = AppDatabase._();
+
+  Database? _db;
+  String? _dbPath;
+
+  Future<Database> get database async {
+    if (_db != null && _db!.isOpen) return _db!;
+    return open();
+  }
+
+  /// Safe application-data directory (never inside Program Files).
+  Future<Directory> getAppStorageDir() async {
+    final base = await getApplicationSupportDirectory();
+    final dir = Directory(p.join(base.path, 'EmbroideryPro'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  Future<String> getLiveDbPath() async {
+    if (_dbPath != null) return _dbPath!;
+    final dir = await getAppStorageDir();
+    _dbPath = p.join(dir.path, DbConstants.dbFileName);
+    return _dbPath!;
+  }
+
+  Future<Database> open() async {
+    if (DeviceInfoUtils.isDesktop) {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+    }
+
+    final path = await getLiveDbPath();
+    _db = await openDatabase(
+      path,
+      version: DbConstants.dbVersion,
+      onConfigure: (db) async {
+        await db.execute('PRAGMA foreign_keys = ON;');
+        await db.execute('PRAGMA journal_mode = WAL;');
+        await db.execute('PRAGMA busy_timeout = 5000;');
+      },
+      onCreate: (db, version) async {
+        for (final sql in DatabaseSchema.createStatements) {
+          await db.execute(sql);
+        }
+        await _seedDefaults(db);
+      },
+    );
+    return _db!;
+  }
+
+  Future<void> _seedDefaults(Database db) async {
+    final now = AppDateUtils.nowIsoUtc();
+    final deviceId = DeviceInfoUtils.deviceId;
+    final batch = db.batch();
+    for (final cat in DatabaseSchema.defaultExpenseCategories) {
+      batch.insert(
+        DbConstants.tableExpenseCategories,
+        {
+          'category_uuid': cat['id']!,
+          'name': cat['name']!,
+          'expense_group': cat['group']!,
+          'device_id': deviceId,
+          'created_at': now,
+          'updated_at': now,
+          'is_deleted': 0,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+    await batch.commit(noResult: true);
+  }
+
+  /// Flushes WAL journal pages safely before copying/backing up.
+  Future<void> checkpointWal() async {
+    final db = await database;
+    await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE);');
+  }
+
+  /// Creates a clean, consistent, standalone snapshot using SQLite VACUUM INTO.
+  /// Safe to call while the database is open — ZERO corruption risk!
+  Future<File> createConsistentSnapshot(String destinationPath) async {
+    final db = await database;
+    await checkpointWal();
+    final target = File(destinationPath);
+    if (await target.exists()) {
+      await target.delete();
+    }
+    final escapedPath = destinationPath.replaceAll("'", "''");
+    await db.execute("VACUUM INTO '$escapedPath';");
+    return target;
+  }
+
+  /// Verifies any SQLite database file passes `PRAGMA integrity_check`.
+  Future<bool> verifyIntegrity(String filePath) async {
+    Database? tempDb;
+    try {
+      tempDb = await openDatabase(filePath, readOnly: true);
+      final res = await tempDb.rawQuery('PRAGMA integrity_check;');
+      if (res.isEmpty) return false;
+      final value = res.first.values.first?.toString().toLowerCase();
+      return value == 'ok';
+    } catch (_) {
+      return false;
+    } finally {
+      await tempDb?.close();
+    }
+  }
+
+  /// Safely checkpoints and closes live DB (required before atomic restore).
+  Future<void> closeSafely() async {
+    if (_db != null && _db!.isOpen) {
+      await _db!.rawQuery('PRAGMA wal_checkpoint(TRUNCATE);');
+      await _db!.close();
+    }
+    _db = null;
+  }
+
+  /// Opens an arbitrary snapshot DB (for read-only archive inspection or merge).
+  Future<Database> openExternalDb(String filePath, {bool readOnly = true}) {
+    if (DeviceInfoUtils.isDesktop) {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+    }
+    return openDatabase(filePath, readOnly: readOnly);
+  }
+}
+

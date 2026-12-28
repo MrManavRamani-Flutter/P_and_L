@@ -1,0 +1,73 @@
+# Embroidery Production Pro — Version Changelog & Issue Tracker
+
+> Every version update, new feature, fixed issue, and remaining open item is tracked here so nothing is ever lost or repeated.
+
+---
+
+## v1.0.5 — 28 December 2026 (Current)
+### New Features
+- **Branded Smooth Loading Screen** (`AppLoadingScreen`) wired into startup Lock Gate so the app never looks hung/frozen.
+- **Dedicated "No Data Found" Screen** (`NoDataScreen`) — responsive, reusable full-screen empty state with optional action button.
+- **Dedicated "Coming Soon" Screen** (`ComingSoonScreen`) — clean roadmap placeholder for upcoming modules across all 4 platforms.
+
+---
+
+## v1.0.4 — 28 December 2026
+### New Features
+- **Range-Safe Pagination & Search Filter** built directly into `AppDataTable` (`10 / 25 / 50 / 100` rows per page, live search across row text, `Prev / Next` controls, `"Showing X–Y of Z"` counter).
+- Automatically active on **Records, Expenses, Viewer (Excel/PDF), Backup Matrix, and Recycle Bin** tables.
+- Added `AppDataTable.computeSlice(...)` static helper with unit tests guaranteeing **zero `RangeError`** on empty or shrinking datasets.
+- Created this permanent **`CHANGELOG.md`** version & issue tracker.
+
+---
+
+## v1.0.3 — 28 December 2026
+### New Features
+- **Global Runtime Crash Protection** (`runZonedGuarded`, `FlutterError.onError`, `PlatformDispatcher.instance.onError`, custom `ErrorWidget.builder`).
+- **Auto-Dismiss Delay on `AppSnackbar`** (2.5s success/info, 3s warning, 4s error + `clearSnackBars()`).
+- **Recycle Bin (`Trash` tab)** — View & restore soft-deleted Production Entries, Expenses, and Machines 100+ times freely with UUID safety.
+- **Pure-Flutter Charts & Progress Library** (`AppBarChart`, `AppDonutChart`, `AppLineChart`, `AppCircularProgress`, `AppHorizontalBarChart`) wired into `P&L` screen.
+- **Centralized Theme (`lib/core/theme/theme.dart`)** & **Separate Strings Folder (`lib/core/strings/strings.dart`)**.
+- **PDF / Excel (`.xlsx`) / CSV Viewer & Export Screen (`Viewer` tab)** (`report_export_service.dart` + `data_preview_screen.dart`).
+- **Full Production Entry P&L Fields** (`Other Income`, `Discount`, `Rejection`, `Paid Amount`, `Payment Status`).
+- **Production Records Edit Dialog** (full Add / Edit / Soft Delete).
+
+### Fixed Issues
+- Fixed `CardTheme` → `CardThemeData` for Flutter 3.47+.
+- Removed duplicate `sqflite` import in `app_database.dart`.
+- Added `tableName` & `col*` constants to `ProductionEntry`, `Expense`, `BackupRecord` (matching `Machine`, `Party`, `ExpenseCategory`, `PaymentRecord`, `MergeLog`).
+- Cleaned `analysis_options.yaml` warning (`flutter_lints` include removed).
+- Fixed `prefer_const_constructors` hints in `report_export_service.dart` & `main.dart`.
+
+---
+
+## v1.0.2 — 28 December 2026
+### New Features
+- **Offline App Lock / Login System** (`AppLockService`, salted SHA-256 hash in OS secure storage, in-memory session unlock so reopening always asks for PIN).
+- **Settings Screen:** Lock ON/OFF toggle, Setup PIN, Change PIN, Reset Lock, Forgot PIN offline recovery, Lock Now.
+- **Customizable Widgets Library** (`AppPageContainer`, `ResponsiveGrid`, `SummaryCard`, `AppSectionCard`, `AppStatRow`, `AppStatusBadge`, `AppPrimaryButton`, `AppSecondaryButton`, `AppDangerButton`, `AppTextField`, `AppDropdownField`, `AppInfoBanner`, `AppEmptyState`, `AppConfirmDialog`, `AppProgressBar`, `AppRowActions`).
+- **Excel-format Expenses Screen** with Add / Edit / Soft Delete.
+
+---
+
+## v1.0.1 — 28 December 2026
+### New Features
+- Generated official Flutter native runners for **4 platforms ONLY**: `windows/`, `macos/`, `android/`, `ios/` (**NO `web/`**, **NO `linux/`**).
+- Core offline-first SQLite WAL database (`sqflite_common_ffi` + `sqflite`) with `VACUUM INTO` snapshot & `PRAGMA integrity_check`.
+- 4-Tier Backup & Non-Destructive Merge Engine (`Daily`, `DeviceSync`, `Weekly`, `Monthly`, `Yearly`) + Google Drive API v3 OAuth 2.0 service.
+- Master Specification updated to **Document Version 2.1** (v1.0 preserved safely).
+
+---
+
+## Open / Remaining Issues Tracker
+| # | Item | Priority | Status |
+|---|------|----------|--------|
+| 1 | Google Drive OAuth Client IDs (Desktop, Android SHA-1, iOS Info.plist) + Publish Consent Screen to **In production** | High | Pending user Google Cloud setup |
+| 2 | Selectable Google Drive Backup Restore UI list on `BackupSyncScreen` | High | Backend ready (`RestoreService`), UI list pending |
+| 3 | Actual live build/run verification on Windows, macOS, Android, and iOS | High | `flutter analyze` (0 errors) & unit tests passing; native run pending |
+| 4 | Dedicated **Machines & Parties CRUD / Ledger** screen | Medium | Models & DB tables ready, UI pending |
+| 5 | Direct "Open / Share" button for exported `.xlsx` / `.csv` / `.pdf` files | Medium | Save working cleanly; open/share button pending |
+| 6 | Windows Task Scheduler helper for backups while app is completely closed | Medium | Documented, script pending |
+| 7 | Move remaining inline English strings on secondary screens into `lib/core/strings/` | Low | `home_shell` & `dashboard` done |
+| 8 | Flutter 3.47 `material.dart` → `material_ui.dart` deprecation info hints | Low | Non-blocking info notice only |
+
