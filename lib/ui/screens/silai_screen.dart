@@ -4,7 +4,10 @@ import '../../core/theme/theme.dart';
 import '../../data/repositories/stock_repository.dart';
 import '../widgets/widgets.dart';
 
-/// Simple Silai Program screen with UNLIMITED lot receipts (replaces `silai program`).
+enum _SilaiFilter { all, pendingOnly, done }
+
+/// Clean Silai Program screen with UNLIMITED lot receipts, shortage remarks
+/// (column O from Excel screenshots), KPI cards & quick status filters.
 class SilaiScreen extends StatefulWidget {
   const SilaiScreen({super.key});
 
@@ -19,7 +22,9 @@ class _SilaiScreenState extends State<SilaiScreen> {
   final _skuCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController();
   final _timelineCtrl = TextEditingController(text: '7');
+  final _notesCtrl = TextEditingController();
   String _priority = 'Medium';
+  _SilaiFilter _filter = _SilaiFilter.all;
 
   List<SilaiProgramSummary> _items = [];
   bool _loading = true;
@@ -37,6 +42,7 @@ class _SilaiScreenState extends State<SilaiScreen> {
     _skuCtrl.dispose();
     _qtyCtrl.dispose();
     _timelineCtrl.dispose();
+    _notesCtrl.dispose();
     super.dispose();
   }
 
@@ -63,9 +69,11 @@ class _SilaiScreenState extends State<SilaiScreen> {
       timelineDays: int.tryParse(_timelineCtrl.text.trim()) ?? 7,
       skuCode: _skuCtrl.text.trim(),
       qty: qty,
+      notes: _notesCtrl.text.trim(),
     );
     _proNoCtrl.clear();
     _qtyCtrl.clear();
+    _notesCtrl.clear();
     await _load();
     if (!mounted) return;
     AppSnackbar.success(context, 'Silai program added!');
@@ -101,20 +109,73 @@ class _SilaiScreenState extends State<SilaiScreen> {
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
 
+    final totalGiven = _items.fold<int>(0, (s, i) => s + i.program.qty);
+    final totalRecv = _items.fold<int>(0, (s, i) => s + i.totalReceived);
+    final totalPend = _items.fold<int>(0, (s, i) => s + i.pendingQty);
+    final pendCount = _items.where((i) => i.pendingQty > 0).length;
+
+    final visible = switch (_filter) {
+      _SilaiFilter.all => _items,
+      _SilaiFilter.pendingOnly => _items.where((i) => i.pendingQty > 0).toList(),
+      _SilaiFilter.done => _items.where((i) => i.pendingQty <= 0).toList(),
+    };
+
     return AppPageContainer(
-      title: 'Silai Program (Unlimited Lots)',
-      subtitle: 'Pending Qty = Given Qty − SUM(all received lots)',
+      title: 'Silai Program',
+      subtitle: 'Unlimited lot receipts • Shortage & damage notes preserved',
+      maxWidth: 1600,
       onRefresh: _load,
       children: [
+        ResponsiveGrid(
+          minItemWidth: 200,
+          maxColumns: 4,
+          children: [
+            SummaryCard(
+              title: 'Total Given Qty',
+              value: '$totalGiven',
+              subtitle: '${_items.length} programs',
+              accentColor: AppColors.navyPrimary,
+              icon: Icons.content_cut_outlined,
+              onTap: () => setState(() => _filter = _SilaiFilter.all),
+            ),
+            SummaryCard(
+              title: 'Total Received',
+              value: '$totalRecv',
+              accentColor: AppColors.profit,
+              tintBackground: AppColors.profitBg,
+              icon: Icons.check_circle_outline,
+              onTap: () => setState(() => _filter = _SilaiFilter.done),
+            ),
+            SummaryCard(
+              title: 'Pending Qty',
+              value: '$totalPend',
+              subtitle: '$pendCount open programs',
+              accentColor: totalPend > 0 ? AppColors.warning : AppColors.profit,
+              tintBackground: totalPend > 0 ? AppColors.warningBg : AppColors.profitBg,
+              icon: Icons.pending_actions_outlined,
+              onTap: () => setState(() => _filter = _SilaiFilter.pendingOnly),
+            ),
+            SummaryCard(
+              title: 'Completion %',
+              value: totalGiven <= 0
+                  ? '0%'
+                  : '${((totalRecv / totalGiven) * 100).clamp(0, 100).toStringAsFixed(1)}%',
+              accentColor: AppColors.info,
+              tintBackground: AppColors.infoBg,
+              icon: Icons.pie_chart_outline,
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
         AppSectionCard(
           title: 'New Silai Program',
-          icon: Icons.content_cut_outlined,
+          icon: Icons.add_circle_outline,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               ResponsiveGrid(
-                minItemWidth: 200,
-                maxColumns: 3,
+                minItemWidth: 190,
+                maxColumns: 4,
                 children: [
                   AppTextField(controller: _proNoCtrl, label: 'PRO No.', hint: 'e.g. 2224'),
                   AppTextField(controller: _partyCtrl, label: 'Party Name', hint: 'e.g. Radhe Creation'),
@@ -129,16 +190,17 @@ class _SilaiScreenState extends State<SilaiScreen> {
                     ],
                     onChanged: (v) => setState(() => _priority = v ?? 'Medium'),
                   ),
+                  AppTextField(controller: _skuCtrl, label: 'SKU Code', hint: 'e.g. 211-M'),
                 ],
               ),
-              const SizedBox(height: AppSpacing.md),
+              const SizedBox(height: AppSpacing.sm),
               ResponsiveGrid(
-                minItemWidth: 200,
+                minItemWidth: 190,
                 maxColumns: 3,
                 children: [
-                  AppTextField(controller: _skuCtrl, label: 'SKU Code', hint: 'e.g. 211-M'),
                   AppTextField(controller: _qtyCtrl, label: 'Given Qty', keyboardType: TextInputType.number),
                   AppTextField(controller: _timelineCtrl, label: 'Timeline (Days)', keyboardType: TextInputType.number),
+                  AppTextField(controller: _notesCtrl, label: 'Notes / Short Remark', hint: 'e.g. 1 pis fabric ochu'),
                 ],
               ),
               const SizedBox(height: AppSpacing.md),
@@ -146,17 +208,30 @@ class _SilaiScreenState extends State<SilaiScreen> {
             ],
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
-        if (_items.isEmpty)
+        const SizedBox(height: AppSpacing.md),
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _filterBtn('All (${_items.length})', _SilaiFilter.all),
+            _filterBtn('Pending ($pendCount)', _SilaiFilter.pendingOnly),
+            _filterBtn('Completed (${_items.length - pendCount})', _SilaiFilter.done),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        if (visible.isEmpty)
           const AppEmptyState(
             icon: Icons.content_cut_outlined,
-            title: 'No Silai Programs Yet',
-            message: 'Add a program above and track unlimited received lots effortlessly.',
+            title: 'No Matching Silai Programs',
+            message: 'Adjust filter or add a new Silai program above.',
           )
         else
           AppDataTable(
-            columns: const ['Date', 'PRO', 'Party', 'Priority', 'SKU', 'Given', 'Lots Recv.', 'Pending', 'Add Lot'],
-            rows: _items.map((s) {
+            minWidth: 940,
+            columnSpacing: 8,
+            horizontalMargin: 10,
+            columns: const ['Date', 'PRO', 'Party', 'Prio', 'SKU', 'Given', 'Recv', 'Pend', 'Notes', 'Lot'],
+            rows: visible.map((s) {
               final p = s.program;
               return [
                 Text(p.proDate),
@@ -168,20 +243,23 @@ class _SilaiScreenState extends State<SilaiScreen> {
                 ),
                 Text(p.skuCode, style: const TextStyle(fontWeight: FontWeight.w600)),
                 Text('${p.qty}'),
-                Text('${s.totalReceived} (${s.lots.length} lots)'),
+                Text('${s.totalReceived} (${s.lots.length})'),
                 AppStatusBadge(
                   label: '${s.pendingQty}',
                   tone: s.pendingQty <= 0 ? AppStatusTone.success : AppStatusTone.warning,
                 ),
-                AppSecondaryButton(
-                  label: '+ Lot',
-                  onPressed: () => _addLotDialog(s),
-                ),
+                Text((p.notes?.isNotEmpty ?? false) ? p.notes! : '—'),
+                AppSecondaryButton(label: '+ Lot', onPressed: () => _addLotDialog(s)),
               ];
             }).toList(),
           ),
       ],
     );
   }
-}
 
+  Widget _filterBtn(String label, _SilaiFilter target) {
+    return _filter == target
+        ? AppPrimaryButton(label: label, onPressed: () => setState(() => _filter = target))
+        : AppSecondaryButton(label: label, onPressed: () => setState(() => _filter = target));
+  }
+}

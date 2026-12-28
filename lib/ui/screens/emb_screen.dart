@@ -6,8 +6,10 @@ import '../../data/models/models.dart';
 import '../../data/repositories/stock_repository.dart';
 import '../widgets/widgets.dart';
 
-/// Simple Embroidery Job-Work screen (replaces `emb` sheet).
-/// Fixes Excel's DAYS360 bug using exact calendar days elapsed!
+enum _EmbFilter { all, pendingOnly, done }
+
+/// Clean Embroidery Job-Work screen (replaces `emb` sheet) with KPI summary,
+/// exact calendar days (fixes Excel DAYS360), and quick status filters.
 class EmbScreen extends StatefulWidget {
   const EmbScreen({super.key});
 
@@ -23,6 +25,7 @@ class _EmbScreenState extends State<EmbScreen> {
   final _colourCtrl = TextEditingController();
   final _partCtrl = TextEditingController(text: 'SUIT');
   final _qtyCtrl = TextEditingController();
+  _EmbFilter _filter = _EmbFilter.all;
 
   List<EmbProgram> _items = [];
   bool _loading = true;
@@ -116,14 +119,67 @@ class _EmbScreenState extends State<EmbScreen> {
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
 
+    final totalIssued = _items.fold<int>(0, (s, e) => s + e.issueQty);
+    final totalRecv = _items.fold<int>(0, (s, e) => s + e.receivedQty);
+    final totalPend = _items.fold<int>(0, (s, e) => s + e.pendingQty);
+    final pendCount = _items.where((e) => e.pendingQty > 0).length;
+
+    final visible = switch (_filter) {
+      _EmbFilter.all => _items,
+      _EmbFilter.pendingOnly => _items.where((e) => e.pendingQty > 0).toList(),
+      _EmbFilter.done => _items.where((e) => e.pendingQty <= 0).toList(),
+    };
+
     return AppPageContainer(
       title: 'EMB Program (Job-Work)',
       subtitle: 'Pending = Issue − Received • Exact calendar days (fixes Excel DAYS360)',
+      maxWidth: 1600,
       onRefresh: _load,
       children: [
+        ResponsiveGrid(
+          minItemWidth: 200,
+          maxColumns: 4,
+          children: [
+            SummaryCard(
+              title: 'Total Issued',
+              value: '$totalIssued',
+              subtitle: '${_items.length} challans',
+              accentColor: AppColors.navyPrimary,
+              icon: Icons.auto_awesome_outlined,
+              onTap: () => setState(() => _filter = _EmbFilter.all),
+            ),
+            SummaryCard(
+              title: 'Total Received',
+              value: '$totalRecv',
+              accentColor: AppColors.profit,
+              tintBackground: AppColors.profitBg,
+              icon: Icons.check_circle_outline,
+              onTap: () => setState(() => _filter = _EmbFilter.done),
+            ),
+            SummaryCard(
+              title: 'EMB Pending',
+              value: '$totalPend',
+              subtitle: '$pendCount pending challans',
+              accentColor: totalPend > 0 ? AppColors.loss : AppColors.profit,
+              tintBackground: totalPend > 0 ? AppColors.lossBg : AppColors.profitBg,
+              icon: Icons.pending_actions_outlined,
+              onTap: () => setState(() => _filter = _EmbFilter.pendingOnly),
+            ),
+            SummaryCard(
+              title: 'Completion %',
+              value: totalIssued <= 0
+                  ? '0%'
+                  : '${((totalRecv / totalIssued) * 100).clamp(0, 100).toStringAsFixed(1)}%',
+              accentColor: AppColors.info,
+              tintBackground: AppColors.infoBg,
+              icon: Icons.pie_chart_outline,
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
         AppSectionCard(
           title: 'New EMB Issue',
-          icon: Icons.auto_awesome_outlined,
+          icon: Icons.add_circle_outline,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -136,7 +192,7 @@ class _EmbScreenState extends State<EmbScreen> {
                   AppTextField(controller: _skuCtrl, label: 'SKU Code', hint: 'e.g. 211-M'),
                 ],
               ),
-              const SizedBox(height: AppSpacing.md),
+              const SizedBox(height: AppSpacing.sm),
               ResponsiveGrid(
                 minItemWidth: 190,
                 maxColumns: 3,
@@ -151,17 +207,30 @@ class _EmbScreenState extends State<EmbScreen> {
             ],
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
-        if (_items.isEmpty)
+        const SizedBox(height: AppSpacing.md),
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _filterBtn('All (${_items.length})', _EmbFilter.all),
+            _filterBtn('Pending ($pendCount)', _EmbFilter.pendingOnly),
+            _filterBtn('Done (${_items.length - pendCount})', _EmbFilter.done),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        if (visible.isEmpty)
           const AppEmptyState(
             icon: Icons.auto_awesome_outlined,
-            title: 'No EMB Issues Yet',
-            message: 'Add an embroidery challan above to track pending pieces & days.',
+            title: 'No Matching EMB Challans',
+            message: 'Adjust filter or add a new EMB issue above.',
           )
         else
           AppDataTable(
-            columns: const ['Issue Date', 'Challan', 'SKU', 'Part', 'Issued', 'Recv.', 'Pending', 'Days', 'Status', 'Update'],
-            rows: _items.map((e) {
+            minWidth: 920,
+            columnSpacing: 8,
+            horizontalMargin: 10,
+            columns: const ['Date', 'Challan', 'SKU', 'Part', 'Issued', 'Recv', 'Pend', 'Days', 'Status', 'Act'],
+            rows: visible.map((e) {
               final dt = DateTime.tryParse(e.issueDate) ?? DateTime.now();
               final days = InventoryFormulas.exactDaysElapsed(dt);
               return [
@@ -171,18 +240,26 @@ class _EmbScreenState extends State<EmbScreen> {
                 Text(e.part),
                 Text('${e.issueQty}'),
                 Text('${e.receivedQty}'),
-                Text('${e.pendingQty}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                AppStatusBadge(
+                  label: '${e.pendingQty}',
+                  tone: e.pendingQty > 0 ? AppStatusTone.danger : AppStatusTone.success,
+                ),
                 Text('${days}d'),
                 AppStatusBadge(
                   label: e.status,
                   tone: e.status == 'DONE' ? AppStatusTone.success : AppStatusTone.warning,
                 ),
-                AppSecondaryButton(label: 'Receive', onPressed: () => _receiveDialog(e)),
+                AppSecondaryButton(label: 'Recv', onPressed: () => _receiveDialog(e)),
               ];
             }).toList(),
           ),
       ],
     );
   }
-}
 
+  Widget _filterBtn(String label, _EmbFilter target) {
+    return _filter == target
+        ? AppPrimaryButton(label: label, onPressed: () => setState(() => _filter = target))
+        : AppSecondaryButton(label: label, onPressed: () => setState(() => _filter = target));
+  }
+}

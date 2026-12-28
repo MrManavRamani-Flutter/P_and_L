@@ -4,7 +4,15 @@
 
 ---
 
-## v1.3.0 — 28 December 2026 (Current)
+## v1.3.1 — 28 December 2026 (Current)
+### Ref Screenshots Audit (All 15 Screenshots Verified)
+- **`SilaiScreen` Upgraded:** Added KPI cards (`Total Given`, `Received`, `Pending`, `Completion %`), quick status filters (`All`, `Pending`, `Completed`), compact no-scroll desktop table, and visible **`Notes / Shortage Remark`** column (matches Excel col `O`: e.g., `"1 DAGA WALO"`, `"2 pis fabric ochu"`).
+- **`EmbScreen` Upgraded:** Added KPI cards (`Total Issued`, `Received`, `EMB Pending`, `Completion %`), quick filters (`All`, `Pending`, `Done`), red/green `Pending` pill, and compact no-scroll desktop table.
+- Verified `Return Inward` (`1,422`), `Fresh Inward` (`1,939`), `DAILY SALES` (`2,146`), `Last month sale` (`2,466`), `last30days` (`2,238`), and `INVENTORY DATA` (`8,976` stock, `503` EMB pending).
+
+---
+
+## v1.3.0 — 28 December 2026
 ### Fixed Issues
 - **CRITICAL: Fixed macOS `EXC_BAD_ACCESS (SIGSEGV)` crash in `DartWorker` during window close** by guarding `onWindowClose()` against re-entry, stopping `AutoBackupScheduler` before SQLite teardown, adding bounded WAL checkpoint timeout, and adding `_isClosing` guard in `AppDatabase`.
 
