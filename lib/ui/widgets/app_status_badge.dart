@@ -21,13 +21,24 @@ class AppStatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (Color fg, Color bg) = switch (tone) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final (Color fg, Color lightBg) = switch (tone) {
       AppStatusTone.success => (AppColors.profit, AppColors.profitBg),
       AppStatusTone.danger => (AppColors.loss, AppColors.lossBg),
       AppStatusTone.warning => (AppColors.warning, AppColors.warningBg),
       AppStatusTone.info => (AppColors.info, AppColors.infoBg),
       AppStatusTone.neutral => (AppColors.textSecondary, AppColors.surfaceMuted),
     };
+    final effectiveFg = isDark
+        ? switch (tone) {
+            AppStatusTone.success => const Color(0xFF6EE7B7),
+            AppStatusTone.danger => const Color(0xFFFCA5A5),
+            AppStatusTone.warning => const Color(0xFFFCD34D),
+            AppStatusTone.info => const Color(0xFF93C5FD),
+            AppStatusTone.neutral => const Color(0xFFE2E8F0),
+          }
+        : fg;
+    final effectiveBg = isDark ? fg.withValues(alpha: 0.22) : lightBg;
 
     return Container(
       padding: const EdgeInsets.symmetric(
@@ -35,15 +46,15 @@ class AppStatusBadge extends StatelessWidget {
         vertical: AppSpacing.xs + 2,
       ),
       decoration: BoxDecoration(
-        color: bg,
+        color: effectiveBg,
         borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
-        border: Border.all(color: fg.withValues(alpha: 0.25)),
+        border: Border.all(color: effectiveFg.withValues(alpha: 0.35)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 14, color: fg),
+            Icon(icon, size: 14, color: effectiveFg),
             const SizedBox(width: AppSpacing.xs),
           ],
           Flexible(
@@ -51,7 +62,7 @@ class AppStatusBadge extends StatelessWidget {
               label,
               softWrap: true,
               style: TextStyle(
-                color: fg,
+                color: effectiveFg,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
                 height: 1.2,

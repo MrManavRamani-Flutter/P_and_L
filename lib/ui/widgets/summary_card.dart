@@ -29,7 +29,14 @@ class SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final textTheme = theme.textTheme;
+    final secondary = isDark ? const Color(0xFFCBD5E1) : AppColors.textSecondary;
+    final muted = isDark ? const Color(0xFF94A3B8) : AppColors.textMuted;
+    final badgeBg = isDark
+        ? accentColor.withValues(alpha: 0.22)
+        : (tintBackground ?? accentColor.withValues(alpha: 0.10));
 
     final cardBody = Padding(
       padding: const EdgeInsets.all(AppSpacing.lg),
@@ -43,7 +50,7 @@ class SummaryCard extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(AppSpacing.sm),
                 decoration: BoxDecoration(
-                  color: tintBackground ?? accentColor.withValues(alpha: 0.10),
+                  color: badgeBg,
                   borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
                 ),
                 child: Icon(icon, color: accentColor, size: 18),
@@ -56,7 +63,7 @@ class SummaryCard extends StatelessWidget {
                     title,
                     softWrap: true,
                     style: textTheme.labelMedium?.copyWith(
-                      color: AppColors.textSecondary,
+                      color: secondary,
                       height: 1.3,
                     ),
                   ),
@@ -80,9 +87,7 @@ class SummaryCard extends StatelessWidget {
             Text(
               subtitle!,
               softWrap: true,
-              style: textTheme.bodySmall?.copyWith(
-                color: AppColors.textMuted,
-              ),
+              style: textTheme.bodySmall?.copyWith(color: muted),
             ),
           ],
         ],

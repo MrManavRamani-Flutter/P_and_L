@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 
-/// Consistent labeled text field with full error/helper wrapping (no ellipsis).
+/// Consistent labeled text field — 100% Light & Dark theme aware.
 class AppTextField extends StatelessWidget {
   final TextEditingController? controller;
   final String label;
@@ -37,6 +36,7 @@ class AppTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -44,9 +44,9 @@ class AppTextField extends StatelessWidget {
         Text(
           label,
           softWrap: true,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: AppColors.textPrimary,
-              ),
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: theme.colorScheme.onSurface,
+          ),
         ),
         const SizedBox(height: AppSpacing.xs + 2),
         TextFormField(
@@ -58,6 +58,7 @@ class AppTextField extends StatelessWidget {
           maxLines: maxLines,
           readOnly: readOnly,
           onTap: onTap,
+          style: TextStyle(color: theme.colorScheme.onSurface),
           decoration: InputDecoration(
             hintText: hint,
             helperText: helperText,
@@ -69,7 +70,7 @@ class AppTextField extends StatelessWidget {
   }
 }
 
-/// Consistent labeled dropdown field with wrapping menu items (no text clipping).
+/// Consistent labeled dropdown field — 100% Light & Dark theme aware.
 class AppDropdownField<T> extends StatelessWidget {
   final String label;
   final T? value;
@@ -90,6 +91,7 @@ class AppDropdownField<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -97,14 +99,16 @@ class AppDropdownField<T> extends StatelessWidget {
         Text(
           label,
           softWrap: true,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: AppColors.textPrimary,
-              ),
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: theme.colorScheme.onSurface,
+          ),
         ),
         const SizedBox(height: AppSpacing.xs + 2),
         DropdownButtonFormField<T>(
           initialValue: value,
           isExpanded: true,
+          dropdownColor: theme.colorScheme.surface,
+          style: TextStyle(color: theme.colorScheme.onSurface),
           hint: hint == null ? null : Text(hint!, softWrap: true),
           items: items,
           onChanged: onChanged,
@@ -114,4 +118,3 @@ class AppDropdownField<T> extends StatelessWidget {
     );
   }
 }
-

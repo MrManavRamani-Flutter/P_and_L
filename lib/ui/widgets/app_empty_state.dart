@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 
-/// Clean empty-data state for lists, reports, and search results.
+/// Clean empty-data state — 100% Light & Dark theme aware.
 class AppEmptyState extends StatelessWidget {
   final IconData icon;
   final String title;
@@ -20,10 +19,12 @@ class AppEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final secondary = isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
 
     return Card(
-      color: AppColors.surfaceMuted,
+      color: theme.colorScheme.surface,
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.xxl),
         child: Center(
@@ -32,20 +33,22 @@ class AppEmptyState extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: 40, color: AppColors.textMuted),
+                Icon(icon, size: 40, color: secondary),
                 const SizedBox(height: AppSpacing.md),
                 Text(
                   title,
                   softWrap: true,
                   textAlign: TextAlign.center,
-                  style: textTheme.titleMedium,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   message,
                   softWrap: true,
                   textAlign: TextAlign.center,
-                  style: textTheme.bodySmall,
+                  style: theme.textTheme.bodySmall?.copyWith(color: secondary),
                 ),
                 if (action != null) ...[
                   const SizedBox(height: AppSpacing.lg),
@@ -59,4 +62,3 @@ class AppEmptyState extends StatelessWidget {
     );
   }
 }
-

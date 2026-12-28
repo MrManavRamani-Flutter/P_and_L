@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 
-/// Reusable bordered card with a wrapping header, optional subtitle, and actions.
+/// Reusable bordered card — 100% Light & Dark theme aware.
 class AppSectionCard extends StatelessWidget {
   final String? title;
   final String? subtitle;
@@ -28,13 +27,16 @@ class AppSectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final hasHeader = title != null || subtitle != null || actions.isNotEmpty;
+    final iconColor = isDark ? Colors.white : theme.colorScheme.primary;
 
     return Card(
-      color: backgroundColor ?? AppColors.surface,
+      color: backgroundColor ?? theme.colorScheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-        side: BorderSide(color: borderColor ?? AppColors.border),
+        side: BorderSide(color: borderColor ?? theme.dividerColor),
       ),
       child: Padding(
         padding: padding,
@@ -56,7 +58,7 @@ class AppSectionCard extends StatelessWidget {
                       if (icon != null) ...[
                         Padding(
                           padding: const EdgeInsets.only(top: 2),
-                          child: Icon(icon, size: 19, color: AppColors.navyPrimary),
+                          child: Icon(icon, size: 19, color: iconColor),
                         ),
                         const SizedBox(width: AppSpacing.sm),
                       ],
@@ -69,14 +71,20 @@ class AppSectionCard extends StatelessWidget {
                               Text(
                                 title!,
                                 softWrap: true,
-                                style: Theme.of(context).textTheme.titleMedium,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  color: theme.colorScheme.onSurface,
+                                ),
                               ),
                             if (subtitle != null) ...[
                               const SizedBox(height: 2),
                               Text(
                                 subtitle!,
                                 softWrap: true,
-                                style: Theme.of(context).textTheme.bodySmall,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: isDark
+                                      ? const Color(0xFFCBD5E1)
+                                      : const Color(0xFF475569),
+                                ),
                               ),
                             ],
                           ],
@@ -103,4 +111,3 @@ class AppSectionCard extends StatelessWidget {
     );
   }
 }
-

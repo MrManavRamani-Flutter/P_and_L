@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 
-/// Primary action button (full readable text, consistent desktop/mobile tap height).
+/// Primary, Secondary & Danger buttons — 100% Light & Dark theme aware.
 class AppPrimaryButton extends StatelessWidget {
   final String label;
   final IconData? icon;
@@ -26,19 +26,16 @@ class AppPrimaryButton extends StatelessWidget {
       label: label,
       icon: icon,
       isLoading: isLoading,
-      color: AppColors.textOnPrimary,
+      color: Colors.white,
     );
-
     final button = FilledButton(
       onPressed: isLoading ? null : onPressed,
       child: child,
     );
-
     return fullWidth ? SizedBox(width: double.infinity, child: button) : button;
   }
 }
 
-/// Secondary outlined button for backup, export, filter, and cancel actions.
 class AppSecondaryButton extends StatelessWidget {
   final String label;
   final IconData? icon;
@@ -55,21 +52,29 @@ class AppSecondaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final fg = onPressed == null
+        ? (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8))
+        : (isDark ? Colors.white : theme.colorScheme.primary);
+
     final button = OutlinedButton(
       onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: fg,
+        side: BorderSide(color: theme.dividerColor),
+      ),
       child: _ButtonLabel(
         label: label,
         icon: icon,
         isLoading: false,
-        color: AppColors.navyPrimary,
+        color: fg,
       ),
     );
-
     return fullWidth ? SizedBox(width: double.infinity, child: button) : button;
   }
 }
 
-/// Destructive / warning action button (e.g. Restore DB, Soft Delete).
 class AppDangerButton extends StatelessWidget {
   final String label;
   final IconData? icon;
@@ -90,16 +95,15 @@ class AppDangerButton extends StatelessWidget {
       onPressed: onPressed,
       style: FilledButton.styleFrom(
         backgroundColor: AppColors.loss,
-        foregroundColor: AppColors.textOnPrimary,
+        foregroundColor: Colors.white,
       ),
       child: _ButtonLabel(
         label: label,
         icon: icon,
         isLoading: false,
-        color: AppColors.textOnPrimary,
+        color: Colors.white,
       ),
     );
-
     return fullWidth ? SizedBox(width: double.infinity, child: button) : button;
   }
 }
@@ -127,14 +131,11 @@ class _ButtonLabel extends StatelessWidget {
           SizedBox(
             width: 16,
             height: 16,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: color,
-            ),
+            child: CircularProgressIndicator(strokeWidth: 2, color: color),
           ),
           const SizedBox(width: AppSpacing.sm),
         ] else if (icon != null) ...[
-          Icon(icon, size: 18),
+          Icon(icon, size: 18, color: color),
           const SizedBox(width: AppSpacing.sm),
         ],
         Flexible(
@@ -142,10 +143,10 @@ class _ButtonLabel extends StatelessWidget {
             label,
             softWrap: true,
             textAlign: TextAlign.center,
+            style: TextStyle(color: color),
           ),
         ),
       ],
     );
   }
 }
-

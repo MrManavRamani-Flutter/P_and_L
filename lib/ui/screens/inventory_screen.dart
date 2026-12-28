@@ -354,7 +354,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       tooltip: 'SKU Ledger',
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                      icon: const Icon(Icons.menu_book_outlined, size: 16, color: AppColors.slateSecondary),
+                      icon: Icon(
+                        Icons.menu_book_outlined,
+                        size: 16,
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFF93C5FD)
+                            : AppColors.slateSecondary,
+                      ),
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(builder: (_) => SkuLedgerScreen(summary: r)),
                       ),
@@ -363,7 +369,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       tooltip: 'Edit SKU',
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                      icon: const Icon(Icons.edit_outlined, size: 16, color: AppColors.navyPrimary),
+                      icon: Icon(
+                        Icons.edit_outlined,
+                        size: 16,
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? Colors.white
+                            : Theme.of(context).colorScheme.primary,
+                      ),
                       onPressed: () => _openSkuDialog(r),
                     ),
                   ],

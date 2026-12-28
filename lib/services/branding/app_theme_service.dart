@@ -5,7 +5,7 @@ import '../../core/constants/db_constants.dart';
 import '../../core/utils/date_utils.dart';
 import '../../data/database/app_database.dart';
 
-enum AppColorPreset { navy, emerald, indigo, slate, teal }
+enum AppColorPreset { navy, emerald, indigo, slate, teal, skyLight, sageLight }
 
 class AppThemeState {
   final AppColorPreset preset;
@@ -22,6 +22,8 @@ class AppThemeState {
         AppColorPreset.indigo => const Color(0xFF3730A3),
         AppColorPreset.slate => const Color(0xFF334155),
         AppColorPreset.teal => const Color(0xFF0F766E),
+        AppColorPreset.skyLight => const Color(0xFF2563EB),
+        AppColorPreset.sageLight => const Color(0xFF059669),
       };
 
   String get label => switch (preset) {
@@ -30,6 +32,8 @@ class AppThemeState {
         AppColorPreset.indigo => 'Royal Indigo',
         AppColorPreset.slate => 'Modern Slate',
         AppColorPreset.teal => 'Ocean Teal',
+        AppColorPreset.skyLight => 'Sky Blue (Light)',
+        AppColorPreset.sageLight => 'Soft Sage (Light)',
       };
 }
 

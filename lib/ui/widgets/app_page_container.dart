@@ -69,7 +69,11 @@ class AppPageContainer extends StatelessWidget {
               Text(
                 subtitle!,
                 softWrap: true,
-                style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
+                style: textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFFCBD5E1)
+                      : AppColors.textSecondary,
+                ),
               ),
             ],
           ],

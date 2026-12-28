@@ -283,19 +283,25 @@ class _AppDataTableState extends State<AppDataTable> {
                     rows: visibleRows.asMap().entries.map((entry) {
                       final index = entry.key;
                       final cells = entry.value;
+                      final theme = Theme.of(context);
+                      final isDark = theme.brightness == Brightness.dark;
+                      final rowBg = index.isOdd
+                          ? (isDark
+                              ? const Color(0xFF263349)
+                              : const Color(0xFFF4F7FA))
+                          : theme.colorScheme.surface;
                       return DataRow(
-                        color: WidgetStateProperty.all(
-                          index.isOdd
-                              ? AppColors.surfaceMuted
-                              : AppColors.surface,
-                        ),
+                        color: WidgetStateProperty.all(rowBg),
                         cells: cells
                             .map(
                               (cell) => DataCell(
                                 Padding(
                                   padding: const EdgeInsets.symmetric(vertical: 4),
                                   child: DefaultTextStyle.merge(
-                                    style: const TextStyle(fontSize: 12),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: theme.colorScheme.onSurface,
+                                    ),
                                     child: cell,
                                   ),
                                 ),
@@ -334,11 +340,10 @@ class _AppDataTableState extends State<AppDataTable> {
                   Text(
                     'Showing ${slice.start + 1}–${slice.end} of ${filteredRows.length}  (Page ${slice.safePage + 1}/${slice.totalPages})',
                     softWrap: true,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
-                      fontWeight: FontWeight.w500,
-                    ),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
                   ),
                   Wrap(
                     spacing: AppSpacing.xs,

@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 
-/// Responsive label–value row for P&L statements and calculation breakdowns.
-/// Automatically stacks vertically on very narrow screens so NO text is clipped.
+/// Responsive label–value row — 100% Light & Dark theme aware.
 class AppStatRow extends StatelessWidget {
   final String label;
   final String value;
@@ -25,38 +23,45 @@ class AppStatRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final labelStyle = (emphasize ? textTheme.titleSmall : textTheme.bodyMedium)?.copyWith(
-      color: emphasize ? AppColors.textPrimary : AppColors.textSecondary,
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final secondary = isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
+
+    final labelStyle = (emphasize ? theme.textTheme.titleSmall : theme.textTheme.bodyMedium)?.copyWith(
+      color: emphasize ? onSurface : secondary,
       fontWeight: emphasize ? FontWeight.w700 : FontWeight.w500,
     );
-    final valueStyle = (emphasize ? textTheme.titleMedium : textTheme.bodyMedium)?.copyWith(
-      color: valueColor ?? AppColors.textPrimary,
+    final valueStyle = (emphasize ? theme.textTheme.titleMedium : theme.textTheme.bodyMedium)?.copyWith(
+      color: valueColor ?? onSurface,
       fontWeight: emphasize ? FontWeight.w700 : FontWeight.w600,
     );
+
+    final effectiveBg = backgroundColor == null
+        ? null
+        : (isDark ? theme.colorScheme.primary.withValues(alpha: 0.20) : backgroundColor);
 
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.sm,
         vertical: AppSpacing.sm,
       ),
-      decoration: backgroundColor == null
+      decoration: effectiveBg == null
           ? null
           : BoxDecoration(
-              color: backgroundColor,
+              color: effectiveBg,
               borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
             ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final isNarrow = constraints.maxWidth < 300;
-          if (isNarrow) {
+          if (constraints.maxWidth < 300) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(label, softWrap: true, style: labelStyle),
                 if (helper != null) ...[
                   const SizedBox(height: 2),
-                  Text(helper!, softWrap: true, style: textTheme.bodySmall),
+                  Text(helper!, softWrap: true, style: theme.textTheme.bodySmall?.copyWith(color: secondary)),
                 ],
                 const SizedBox(height: AppSpacing.xs),
                 Text(value, softWrap: true, style: valueStyle),
@@ -74,19 +79,14 @@ class AppStatRow extends StatelessWidget {
                     Text(label, softWrap: true, style: labelStyle),
                     if (helper != null) ...[
                       const SizedBox(height: 2),
-                      Text(helper!, softWrap: true, style: textTheme.bodySmall),
+                      Text(helper!, softWrap: true, style: theme.textTheme.bodySmall?.copyWith(color: secondary)),
                     ],
                   ],
                 ),
               ),
               const SizedBox(width: AppSpacing.md),
               Flexible(
-                child: Text(
-                  value,
-                  softWrap: true,
-                  textAlign: TextAlign.end,
-                  style: valueStyle,
-                ),
+                child: Text(value, softWrap: true, textAlign: TextAlign.end, style: valueStyle),
               ),
             ],
           );
@@ -95,4 +95,3 @@ class AppStatRow extends StatelessWidget {
     );
   }
 }
-
