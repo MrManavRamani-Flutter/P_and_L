@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
 import '../../data/database/app_database.dart';
+import '../../services/backup/backup_service.dart';
 import '../../services/branding/app_branding_service.dart';
 import '../../services/branding/app_preferences_service.dart';
 import '../../services/branding/app_theme_service.dart';
@@ -205,6 +206,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (!mounted) return;
       setState(() => _importing = false);
       AppSnackbar.error(context, 'Excel import failed: $e');
+    }
+  }
+
+  Future<void> _restoreDbBackup() async {
+    final confirm = await AppConfirmDialog.show(
+      context,
+      title: 'Restore SQLite Backup (.db)?',
+      message:
+          'A safety pre-restore backup will be created automatically before restoring. The selected .db file will be integrity-checked first.',
+      confirmLabel: 'Choose .db & Restore',
+    );
+    if (!confirm) return;
+    setState(() => _importing = true);
+    try {
+      final restoredName = await BackupService.instance.pickAndRestoreDbBackup();
+      if (!mounted) return;
+      setState(() => _importing = false);
+      if (restoredName == null) return;
+      AppSnackbar.success(context, '✓ Backup "$restoredName" restored & verified!');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _importing = false);
+      AppSnackbar.error(context, 'Restore failed: $e');
     }
   }
 
@@ -567,10 +591,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 style: const TextStyle(fontFamily: 'Courier', fontSize: 13),
               ),
               const SizedBox(height: AppSpacing.md),
-              AppSecondaryButton(
-                label: 'Open Backup Folder',
-                icon: Icons.folder_open_outlined,
-                onPressed: _openExternalBackupFolder,
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                children: [
+                  AppPrimaryButton(
+                    label: 'Restore Backup (.db)',
+                    icon: Icons.restore,
+                    isLoading: _importing,
+                    onPressed: _importing ? null : _restoreDbBackup,
+                  ),
+                  AppSecondaryButton(
+                    label: 'Open Backup Folder',
+                    icon: Icons.folder_open_outlined,
+                    onPressed: _openExternalBackupFolder,
+                  ),
+                ],
               ),
             ],
           ),

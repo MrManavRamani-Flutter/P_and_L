@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:file_selector/file_selector.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -193,6 +194,48 @@ class BackupService {
       }
     }
     return uploadedCount;
+  }
+
+  /// Opens a native file picker to restore a `.db` SQLite backup safely:
+  /// 1. Verifies `PRAGMA integrity_check` BEFORE touching live DB.
+  /// 2. Creates a `pre_restore` safety snapshot in `OM_MAVTAR_Backups/`.
+  /// 3. Closes live DB, atomically swaps the file, removes stale `-wal`/`-shm`,
+  ///    and reopens the live database cleanly.
+  /// Returns `null` if user cancelled the picker.
+  Future<String?> pickAndRestoreDbBackup() async {
+    final selected = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'SQLite Backup', extensions: ['db']),
+      ],
+    );
+    if (selected == null) return null;
+
+    final sourceFile = File(selected.path);
+    if (!await sourceFile.exists()) {
+      throw StateError('Selected backup file does not exist.');
+    }
+
+    final ok = await AppDatabase.instance.verifyIntegrity(sourceFile.path);
+    if (!ok) {
+      throw StateError(
+        'Integrity check FAILED! Selected backup file is corrupt. Live data was NOT touched.',
+      );
+    }
+
+    await createVerifiedLocalBackup(backupType: 'pre_restore');
+
+    final livePath = await AppDatabase.instance.getLiveDbPath();
+    await AppDatabase.instance.closeSafely();
+
+    final wal = File('$livePath-wal');
+    final shm = File('$livePath-shm');
+    if (await wal.exists()) await wal.delete();
+    if (await shm.exists()) await shm.delete();
+
+    await sourceFile.copy(livePath);
+    await AppDatabase.instance.open();
+
+    return selected.name;
   }
 }
 

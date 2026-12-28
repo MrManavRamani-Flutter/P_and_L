@@ -64,6 +64,7 @@ class AppDatabase {
   Future<void> clearAllStockData() async {
     final db = await database;
     await db.transaction((txn) async {
+      await txn.delete('monthly_stock_snapshots');
       await txn.delete('silai_lots');
       await txn.delete('silai_programs');
       await txn.delete('emb_programs');
