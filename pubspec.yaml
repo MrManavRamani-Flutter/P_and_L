@@ -40,6 +40,9 @@ dependencies:
   # Native Save As / folder picker (Windows, macOS, Android, iOS)
   file_selector: ^1.0.3
 
+  # Live camera QR / barcode scanner (Android, iOS, macOS)
+  mobile_scanner: ^6.0.2
+
   # Window close hook (Windows & macOS auto-backup on exit)
   window_manager: ^0.4.2
 

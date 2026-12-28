@@ -12,6 +12,7 @@ import '../../data/models/models.dart';
 import '../../data/repositories/stock_repository.dart';
 import '../../services/export/qr_download_service.dart';
 import '../widgets/widgets.dart';
+import 'qr_camera_scanner_screen.dart';
 
 /// Unified Inward & Outward (Daily Portal Sales) screen with:
 /// - Live **QR Code Display + PNG / PDF Download + Open Folder**
@@ -108,6 +109,28 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
         _dateCtrl.text = AppDateUtils.toIsoDate(picked);
       });
     }
+  }
+
+  Future<void> _openCameraScanner() async {
+    final modeLabel = switch (_mode) {
+      'fresh_inward' => 'Fresh Inward',
+      'return_inward' => 'Return Inward',
+      _ => 'Outward ($_channel)',
+    };
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => QrCameraScannerScreen(
+          modeLabel: modeLabel,
+          onCodeScanned: (rawCode) async {
+            final sku = _normalizeQrPayload(rawCode);
+            final qty = int.tryParse(_qtyCtrl.text.trim()) ?? 1;
+            if (sku.isEmpty || qty <= 0) return false;
+            await _save(scannedOverride: sku);
+            return true;
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _save({String? scannedOverride}) async {
@@ -543,6 +566,11 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               AppPrimaryButton(label: 'Save Entry', icon: Icons.save_outlined, onPressed: () => _save()),
+              AppSecondaryButton(
+                label: 'Scan with Camera',
+                icon: Icons.camera_alt_outlined,
+                onPressed: _openCameraScanner,
+              ),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
