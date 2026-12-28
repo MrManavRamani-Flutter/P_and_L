@@ -6,7 +6,7 @@ import '../../data/repositories/stock_repository.dart';
 import '../widgets/widgets.dart';
 import 'sku_ledger_screen.dart';
 
-enum _StockFilter { all, emptyStock, reorder, silaiPending, embPending }
+enum _StockFilter { all, outOfStock, lowStock, requirement, silaiPending, embPending }
 
 /// Clean, compact Inventory Master screen matching the conditional highlighting
 /// of `OM MAVTAR STOCK` Google Sheet — zero horizontal scroll on desktop!
@@ -216,14 +216,16 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final reorderCount = reorderRows.length;
     final reorderTotalPcs = reorderRows.fold<double>(0, (s, r) => s + r.productionRequirement).ceil();
     final emptyPct = _rows.isEmpty ? 0.0 : (emptyCount / _rows.length) * 100;
+    final lowPct = _rows.isEmpty ? 0.0 : (lowCount / _rows.length) * 100;
 
     final silaiPendCount = _rows.where((r) => r.silaiPending > 0).length;
     final embPendCount = _rows.where((r) => r.embPending > 0).length;
 
     final visible = switch (_filter) {
       _StockFilter.all => _rows,
-      _StockFilter.emptyStock => _rows.where((r) => r.officeInventory <= 0).toList(),
-      _StockFilter.reorder => _rows.where((r) => r.productionRequirement > 0).toList(),
+      _StockFilter.outOfStock => _rows.where((r) => r.officeInventory <= 0).toList(),
+      _StockFilter.lowStock => _rows.where((r) => r.officeInventory > 0 && r.officeInventory <= 3).toList(),
+      _StockFilter.requirement => _rows.where((r) => r.productionRequirement > 0).toList(),
       _StockFilter.silaiPending => _rows.where((r) => r.silaiPending > 0).toList(),
       _StockFilter.embPending => _rows.where((r) => r.embPending > 0).toList(),
     };
@@ -242,8 +244,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
       ],
       children: [
         ResponsiveGrid(
-          minItemWidth: 205,
-          maxColumns: 5,
+          minItemWidth: 185,
+          maxColumns: 6,
           children: [
             SummaryCard(
               title: 'Office Stock',
@@ -258,27 +260,37 @@ class _InventoryScreenState extends State<InventoryScreen> {
             SummaryCard(
               title: 'Out of Stock',
               value: '$emptyCount SKUs',
-              subtitle: '${emptyPct.toStringAsFixed(1)}% out • Low (1–3): $lowCount SKUs',
+              subtitle: 'Stock = 0 pcs (${emptyPct.toStringAsFixed(1)}%)',
               accentColor: emptyCount > 0 ? AppColors.loss : AppColors.profit,
               tintBackground: emptyCount > 0 ? AppColors.lossBg : AppColors.profitBg,
               icon: Icons.error_outline,
-              selected: _filter == _StockFilter.emptyStock,
-              onTap: () => setState(() => _filter = _StockFilter.emptyStock),
+              selected: _filter == _StockFilter.outOfStock,
+              onTap: () => setState(() => _filter = _StockFilter.outOfStock),
+            ),
+            SummaryCard(
+              title: 'Low Stock',
+              value: '$lowCount SKUs',
+              subtitle: 'Stock 1–3 pcs (${lowPct.toStringAsFixed(1)}%)',
+              accentColor: lowCount > 0 ? AppColors.warning : AppColors.profit,
+              tintBackground: lowCount > 0 ? AppColors.warningBg : AppColors.profitBg,
+              icon: Icons.inventory_outlined,
+              selected: _filter == _StockFilter.lowStock,
+              onTap: () => setState(() => _filter = _StockFilter.lowStock),
             ),
             SummaryCard(
               title: 'Requirement',
               value: '$reorderCount SKUs',
-              subtitle: 'Total Req: +$reorderTotalPcs pcs (P req > 0)',
+              subtitle: 'Total Req: +$reorderTotalPcs pcs',
               accentColor: reorderCount > 0 ? AppColors.loss : AppColors.profit,
               tintBackground: reorderCount > 0 ? AppColors.lossBg : AppColors.profitBg,
               icon: Icons.warning_amber_rounded,
-              selected: _filter == _StockFilter.reorder,
-              onTap: () => setState(() => _filter = _StockFilter.reorder),
+              selected: _filter == _StockFilter.requirement,
+              onTap: () => setState(() => _filter = _StockFilter.requirement),
             ),
             SummaryCard(
               title: 'Silai Pending',
               value: '$totalSilaiPend pcs',
-              subtitle: '$silaiPendCount SKUs • Given: $totalSilaiGiven pcs',
+              subtitle: '$silaiPendCount SKUs • Given: $totalSilaiGiven',
               accentColor: AppColors.warning,
               tintBackground: AppColors.warningBg,
               icon: Icons.content_cut_outlined,
@@ -288,7 +300,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
             SummaryCard(
               title: 'EMB Pending',
               value: '$totalEmbPend pcs',
-              subtitle: '$embPendCount SKUs • Issued: $totalEmbIssued pcs',
+              subtitle: '$embPendCount SKUs • Issued: $totalEmbIssued',
               accentColor: AppColors.info,
               tintBackground: AppColors.infoBg,
               icon: Icons.auto_awesome_outlined,
