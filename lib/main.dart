@@ -30,17 +30,18 @@ Future<void> main() async {
       };
 
       ErrorWidget.builder = (FlutterErrorDetails details) {
-        return const Material(
-          color: AppColors.surfaceMuted,
+        final isDark = AppThemeService.instance.isDark;
+        return Material(
+          color: isDark ? const Color(0xFF1E293B) : AppColors.surfaceMuted,
           child: Center(
             child: Padding(
-              padding: EdgeInsets.all(AppSpacing.lg),
+              padding: const EdgeInsets.all(AppSpacing.lg),
               child: Text(
                 'Something went wrong displaying this section. Please go back or refresh.',
                 softWrap: true,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: AppColors.textPrimary,
+                  color: isDark ? Colors.white : AppColors.textPrimary,
                   fontWeight: FontWeight.w500,
                 ),
               ),

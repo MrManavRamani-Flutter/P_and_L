@@ -225,6 +225,28 @@ class StockRepository {
     }).toList();
   }
 
+  Future<bool> skuCodeExists(String skuCode, {String? excludeUuid}) async {
+    final db = await AppDatabase.instance.database;
+    final code = skuCode.trim().toUpperCase();
+    final where = excludeUuid == null
+        ? '${SkuItem.colIsDeleted} = 0 AND ${SkuItem.colSkuCode} = ?'
+        : '${SkuItem.colIsDeleted} = 0 AND ${SkuItem.colSkuCode} = ? AND ${SkuItem.colUuid} != ?';
+    final args = excludeUuid == null ? [code] : [code, excludeUuid];
+    final rows = await db.query(SkuItem.tableName, columns: [SkuItem.colUuid], where: where, whereArgs: args, limit: 1);
+    return rows.isNotEmpty;
+  }
+
+  Future<List<String>> getAllActiveSkuCodes() async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      SkuItem.tableName,
+      columns: [SkuItem.colSkuCode],
+      where: '${SkuItem.colIsDeleted} = 0',
+      orderBy: '${SkuItem.colSkuCode} ASC',
+    );
+    return rows.map((r) => r[SkuItem.colSkuCode] as String).toList();
+  }
+
   Future<SkuItem> upsertSku({
     String? skuUuid,
     required String skuCode,
@@ -495,6 +517,151 @@ class StockRepository {
     final db = await AppDatabase.instance.database;
     final rows = await db.query(EmbProgram.tableName,
         where: 'is_deleted = 0', orderBy: 'issue_date DESC, created_at DESC');
+    return rows.map(EmbProgram.fromMap).toList();
+  }
+
+  Future<void> updateStockMovement({
+    required String movementUuid,
+    required DateTime date,
+    required String skuCode,
+    required String movementType,
+    required int qty,
+    String? notes,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      StockMovement.tableName,
+      {
+        'movement_date': AppDateUtils.toIsoDate(date),
+        'sku_code': skuCode.trim().toUpperCase(),
+        'movement_type': movementType,
+        'qty': qty,
+        'notes': notes?.trim(),
+        'updated_at': AppDateUtils.nowIsoUtc(),
+        'device_id': DeviceInfoUtils.deviceId,
+      },
+      where: 'movement_uuid = ?',
+      whereArgs: [movementUuid],
+    );
+  }
+
+  Future<void> updatePortalSale({
+    required String saleUuid,
+    required DateTime date,
+    required String skuCode,
+    required String channel,
+    required int qty,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      PortalSale.tableName,
+      {
+        'sale_date': AppDateUtils.toIsoDate(date),
+        'sku_code': skuCode.trim().toUpperCase(),
+        'channel': channel,
+        'qty': qty,
+        'updated_at': AppDateUtils.nowIsoUtc(),
+        'device_id': DeviceInfoUtils.deviceId,
+      },
+      where: 'sale_uuid = ?',
+      whereArgs: [saleUuid],
+    );
+  }
+
+  Future<void> updateSilaiProgram({
+    required String silaiUuid,
+    required DateTime proDate,
+    required String proNo,
+    required String partyName,
+    required String priority,
+    required int timelineDays,
+    required String skuCode,
+    required int qty,
+    String? notes,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      SilaiProgram.tableName,
+      {
+        'pro_date': AppDateUtils.toIsoDate(proDate),
+        'pro_no': proNo.trim(),
+        'party_name': partyName.trim(),
+        'priority': priority,
+        'timeline_days': timelineDays,
+        'sku_code': skuCode.trim().toUpperCase(),
+        'qty': qty,
+        'notes': notes?.trim(),
+        'updated_at': AppDateUtils.nowIsoUtc(),
+        'device_id': DeviceInfoUtils.deviceId,
+      },
+      where: 'silai_uuid = ?',
+      whereArgs: [silaiUuid],
+    );
+  }
+
+  Future<void> softDeleteRecord({
+    required String table,
+    required String idColumn,
+    required String idValue,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      table,
+      {
+        'is_deleted': 1,
+        'updated_at': AppDateUtils.nowIsoUtc(),
+        'device_id': DeviceInfoUtils.deviceId,
+      },
+      where: '$idColumn = ?',
+      whereArgs: [idValue],
+    );
+  }
+
+  Future<void> restoreRecord({
+    required String table,
+    required String idColumn,
+    required String idValue,
+  }) async {
+    final db = await AppDatabase.instance.database;
+    await db.update(
+      table,
+      {
+        'is_deleted': 0,
+        'updated_at': AppDateUtils.nowIsoUtc(),
+        'device_id': DeviceInfoUtils.deviceId,
+      },
+      where: '$idColumn = ?',
+      whereArgs: [idValue],
+    );
+  }
+
+  Future<List<SkuItem>> getDeletedSkus() async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(SkuItem.tableName, where: 'is_deleted = 1', orderBy: 'updated_at DESC');
+    return rows.map(SkuItem.fromMap).toList();
+  }
+
+  Future<List<StockMovement>> getDeletedMovements() async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(StockMovement.tableName, where: 'is_deleted = 1', orderBy: 'updated_at DESC');
+    return rows.map(StockMovement.fromMap).toList();
+  }
+
+  Future<List<PortalSale>> getDeletedSales() async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(PortalSale.tableName, where: 'is_deleted = 1', orderBy: 'updated_at DESC');
+    return rows.map(PortalSale.fromMap).toList();
+  }
+
+  Future<List<SilaiProgram>> getDeletedSilaiPrograms() async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(SilaiProgram.tableName, where: 'is_deleted = 1', orderBy: 'updated_at DESC');
+    return rows.map(SilaiProgram.fromMap).toList();
+  }
+
+  Future<List<EmbProgram>> getDeletedEmbPrograms() async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(EmbProgram.tableName, where: 'is_deleted = 1', orderBy: 'updated_at DESC');
     return rows.map(EmbProgram.fromMap).toList();
   }
 }

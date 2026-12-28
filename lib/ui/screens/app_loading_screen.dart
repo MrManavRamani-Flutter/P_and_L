@@ -17,8 +17,12 @@ class AppLoadingScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = isDark ? const Color(0xFF93C5FD) : AppColors.navyPrimary;
+
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(AppSpacing.lg),
@@ -33,12 +37,12 @@ class AppLoadingScreen extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.all(AppSpacing.md),
                       decoration: BoxDecoration(
-                        color: AppColors.accentSoft,
+                        color: accent.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
                       ),
-                      child: const Icon(
-                        Icons.precision_manufacturing_outlined,
-                        color: AppColors.navyPrimary,
+                      child: Icon(
+                        Icons.inventory_2_outlined,
+                        color: accent,
                         size: 36,
                       ),
                     ),
@@ -47,15 +51,15 @@ class AppLoadingScreen extends StatelessWidget {
                       title,
                       softWrap: true,
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.titleLarge,
+                      style: theme.textTheme.titleLarge,
                     ),
                     const SizedBox(height: AppSpacing.md),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
-                      child: const LinearProgressIndicator(
+                      child: LinearProgressIndicator(
                         minHeight: 6,
-                        backgroundColor: AppColors.divider,
-                        valueColor: AlwaysStoppedAnimation<Color>(AppColors.navyPrimary),
+                        backgroundColor: theme.dividerColor,
+                        valueColor: AlwaysStoppedAnimation<Color>(accent),
                       ),
                     ),
                     const SizedBox(height: AppSpacing.md),
@@ -63,9 +67,7 @@ class AppLoadingScreen extends StatelessWidget {
                       message,
                       softWrap: true,
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: AppColors.textSecondary,
-                          ),
+                      style: theme.textTheme.bodySmall,
                     ),
                   ],
                 ),

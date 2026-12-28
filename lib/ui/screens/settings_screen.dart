@@ -367,6 +367,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   label: 'New PIN / Passcode',
                   hint: 'Minimum 4 digits/chars',
                   prefixIcon: Icons.lock_outline,
+                  obscureText: true,
                 ),
                 const SizedBox(height: AppSpacing.md),
                 AppTextField(
@@ -405,11 +406,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       controller: _currentPinCtrl,
                       label: 'Current PIN',
                       prefixIcon: Icons.lock_outline,
+                      obscureText: true,
                     ),
                     AppTextField(
                       controller: _newPinCtrl,
                       label: 'New PIN',
                       prefixIcon: Icons.fiber_pin_outlined,
+                      obscureText: true,
                     ),
                   ],
                 ),

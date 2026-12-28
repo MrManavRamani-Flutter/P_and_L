@@ -1,18 +1,25 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/theme/theme.dart';
+import '../../core/utils/date_utils.dart';
 import '../../core/utils/inventory_formulas.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/stock_repository.dart';
 import '../../services/export/qr_download_service.dart';
 import '../widgets/widgets.dart';
 
-/// Unified Inward & Daily Sales screen with:
-/// - Live **QR Code Display** for every SKU (works cleanly in Light & Dark Mode)
-/// - **Scan-to-Inward** (USB/Bluetooth QR scanner or Enter key instantly adds
-///   the scanned piece to Fresh Inward, Return Inward, or Portal Sale!)
-/// - Full 12-Channel Portal Sales support & printable large QR dialog.
+/// Unified Inward & Outward (Daily Portal Sales) screen with:
+/// - Live **QR Code Display + PNG / PDF Download + Open Folder**
+/// - **Scan-to-Inward / Outward** (USB/Bluetooth scanner or Enter key)
+/// - **Date Picker** (supports backdating)
+/// - **SKU existence check** (warns on typo/unknown SKU)
+/// - **Full Edit & Soft Delete** (moves to Recycle Bin)
+/// - **In-screen filters** (Channel filter for Outward, Fresh/Return filter for Inward)
 class InwardSalesScreen extends StatefulWidget {
   const InwardSalesScreen({super.key});
 
@@ -25,14 +32,19 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
   final _skuCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController(text: '1');
   final _notesCtrl = TextEditingController();
+  final _dateCtrl = TextEditingController();
   final _skuFocusNode = FocusNode();
 
   String _mode = 'fresh_inward'; // 'fresh_inward' | 'return_inward' | 'portal_sale'
   String _channel = InventoryFormulas.salesChannels.first;
+  String _channelFilter = 'All';
+  String _movementFilter = 'All'; // 'All' | 'fresh_inward' | 'return_inward'
+  DateTime _selectedDate = DateTime.now();
   bool _autoInwardOnScan = true;
   String _activeQrSku = '';
   int _sessionScanCount = 0;
 
+  Set<String> _knownSkus = {};
   List<StockMovement> _movements = [];
   List<PortalSale> _sales = [];
   bool _loading = true;
@@ -40,6 +52,7 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
   @override
   void initState() {
     super.initState();
+    _dateCtrl.text = AppDateUtils.toIsoDate(_selectedDate);
     _load();
   }
 
@@ -48,17 +61,20 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
     _skuCtrl.dispose();
     _qtyCtrl.dispose();
     _notesCtrl.dispose();
+    _dateCtrl.dispose();
     _skuFocusNode.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    final movs = await _repo.getRecentMovements(limit: 500);
-    final sales = await _repo.getRecentSales(limit: 500);
+    final movs = await _repo.getRecentMovements(limit: 1000);
+    final sales = await _repo.getRecentSales(limit: 1000);
+    final skus = await _repo.getAllActiveSkuCodes();
     if (!mounted) return;
     setState(() {
       _movements = movs;
       _sales = sales;
+      _knownSkus = skus.toSet();
       if (_activeQrSku.isEmpty) {
         if (movs.isNotEmpty) {
           _activeQrSku = movs.first.skuCode;
@@ -70,13 +86,28 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
     });
   }
 
-  /// Normalizes scanned QR payload (supports plain `10021-A-L` or `SKU:10021-A-L`).
   String _normalizeQrPayload(String raw) {
     var cleaned = raw.trim().toUpperCase();
     if (cleaned.startsWith('SKU:')) {
       cleaned = cleaned.substring(4).trim();
     }
     return cleaned;
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year + 2),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _selectedDate = picked;
+        _dateCtrl.text = AppDateUtils.toIsoDate(picked);
+      });
+    }
   }
 
   Future<void> _save({String? scannedOverride}) async {
@@ -87,16 +118,27 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
       return;
     }
 
+    // Friendly warning if SKU doesn't exist in Stock Master (prevents typo orphans).
+    if (_knownSkus.isNotEmpty && !_knownSkus.contains(sku)) {
+      final proceed = await AppConfirmDialog.show(
+        context,
+        title: 'SKU Not Found in Stock Master',
+        message: '"$sku" is not in Stock Master yet. Save anyway?',
+        confirmLabel: 'Save Anyway',
+      );
+      if (!proceed) return;
+    }
+
     if (_mode == 'portal_sale') {
       await _repo.addPortalSale(
-        date: DateTime.now(),
+        date: _selectedDate,
         skuCode: sku,
         channel: _channel,
         qty: qty,
       );
     } else {
       await _repo.addStockMovement(
-        date: DateTime.now(),
+        date: _selectedDate,
         skuCode: sku,
         movementType: _mode,
         qty: qty,
@@ -118,8 +160,26 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
       'return_inward' => 'Return Inward',
       _ => 'Outward Sale ($_channel)',
     };
-    AppSnackbar.success(context, '✓ +$qty $modeLabel saved for $sku! Stock auto-updated.');
+    AppSnackbar.success(context, '✓ +$qty $modeLabel saved for $sku!');
     _skuFocusNode.requestFocus();
+  }
+
+  Future<void> _openQrFolder() async {
+    try {
+      final base = await getApplicationDocumentsDirectory();
+      final dir = Directory(p.join(base.path, 'EmbroideryPro_Exports', 'QR_Codes'));
+      if (!await dir.exists()) await dir.create(recursive: true);
+      if (Platform.isMacOS) {
+        await Process.run('open', [dir.path]);
+      } else if (Platform.isWindows) {
+        await Process.run('explorer', [dir.path]);
+      }
+      if (!mounted) return;
+      AppSnackbar.info(context, 'QR Folder: ${dir.path}');
+    } catch (e) {
+      if (!mounted) return;
+      AppSnackbar.error(context, 'Could not open folder: $e');
+    }
   }
 
   Future<void> _downloadQrPng(String skuCode) async {
@@ -142,6 +202,141 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
       if (!mounted) return;
       AppSnackbar.error(context, 'Could not save QR PDF: $e');
     }
+  }
+
+  Future<void> _editMovement(StockMovement m) async {
+    final qtyCtrl = TextEditingController(text: m.qty.toString());
+    final notesCtrl = TextEditingController(text: m.notes ?? '');
+    String type = m.movementType;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('Edit Inward — ${m.skuCode}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppDropdownField<String>(
+                label: 'Movement Type',
+                value: type,
+                items: const [
+                  DropdownMenuItem(value: 'fresh_inward', child: Text('Fresh Inward')),
+                  DropdownMenuItem(value: 'return_inward', child: Text('Return Inward')),
+                ],
+                onChanged: (v) => setLocal(() => type = v ?? type),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              AppTextField(controller: qtyCtrl, label: 'Quantity', keyboardType: TextInputType.number),
+              const SizedBox(height: AppSpacing.sm),
+              AppTextField(controller: notesCtrl, label: 'Notes'),
+            ],
+          ),
+          actions: [
+            AppSecondaryButton(label: 'Cancel', onPressed: () => Navigator.of(ctx).pop(false)),
+            AppPrimaryButton(label: 'Save', onPressed: () => Navigator.of(ctx).pop(true)),
+          ],
+        ),
+      ),
+    );
+    final qty = int.tryParse(qtyCtrl.text.trim()) ?? m.qty;
+    final notes = notesCtrl.text.trim();
+    qtyCtrl.dispose();
+    notesCtrl.dispose();
+    if (ok == true && qty > 0) {
+      await _repo.updateStockMovement(
+        movementUuid: m.movementUuid,
+        date: DateTime.tryParse(m.movementDate) ?? DateTime.now(),
+        skuCode: m.skuCode,
+        movementType: type,
+        qty: qty,
+        notes: notes,
+      );
+      await _load();
+      if (mounted) AppSnackbar.success(context, 'Inward updated!');
+    }
+  }
+
+  Future<void> _deleteMovement(StockMovement m) async {
+    final ok = await AppConfirmDialog.show(
+      context,
+      title: 'Delete Inward Entry?',
+      message: 'Move ${m.skuCode} (${m.qty} pcs) to Recycle Bin?',
+      confirmLabel: 'Move to Trash',
+      destructive: true,
+    );
+    if (!ok) return;
+    await _repo.softDeleteRecord(
+      table: StockMovement.tableName,
+      idColumn: 'movement_uuid',
+      idValue: m.movementUuid,
+    );
+    await _load();
+    if (mounted) AppSnackbar.warning(context, 'Inward entry moved to Trash.');
+  }
+
+  Future<void> _editSale(PortalSale s) async {
+    final qtyCtrl = TextEditingController(text: s.qty.toString());
+    String ch = InventoryFormulas.salesChannels.contains(s.channel)
+        ? s.channel
+        : InventoryFormulas.salesChannels.first;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('Edit Outward Sale — ${s.skuCode}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppDropdownField<String>(
+                label: 'Sales Channel',
+                value: ch,
+                items: InventoryFormulas.salesChannels
+                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                    .toList(),
+                onChanged: (v) => setLocal(() => ch = v ?? ch),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              AppTextField(controller: qtyCtrl, label: 'Quantity', keyboardType: TextInputType.number),
+            ],
+          ),
+          actions: [
+            AppSecondaryButton(label: 'Cancel', onPressed: () => Navigator.of(ctx).pop(false)),
+            AppPrimaryButton(label: 'Save', onPressed: () => Navigator.of(ctx).pop(true)),
+          ],
+        ),
+      ),
+    );
+    final qty = int.tryParse(qtyCtrl.text.trim()) ?? s.qty;
+    qtyCtrl.dispose();
+    if (ok == true && qty > 0) {
+      await _repo.updatePortalSale(
+        saleUuid: s.saleUuid,
+        date: DateTime.tryParse(s.saleDate) ?? DateTime.now(),
+        skuCode: s.skuCode,
+        channel: ch,
+        qty: qty,
+      );
+      await _load();
+      if (mounted) AppSnackbar.success(context, 'Outward sale updated!');
+    }
+  }
+
+  Future<void> _deleteSale(PortalSale s) async {
+    final ok = await AppConfirmDialog.show(
+      context,
+      title: 'Delete Outward Sale?',
+      message: 'Move ${s.skuCode} (${s.qty} pcs • ${s.channel}) to Recycle Bin?',
+      confirmLabel: 'Move to Trash',
+      destructive: true,
+    );
+    if (!ok) return;
+    await _repo.softDeleteRecord(
+      table: PortalSale.tableName,
+      idColumn: 'sale_uuid',
+      idValue: s.saleUuid,
+    );
+    await _load();
+    if (mounted) AppSnackbar.warning(context, 'Outward sale moved to Trash.');
   }
 
   void _showLargeQrDialog(String skuCode) {
@@ -169,10 +364,7 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
               ),
             ),
             const SizedBox(height: AppSpacing.md),
-            Text(
-              code,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            ),
+            Text(code, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             const SizedBox(height: AppSpacing.xs),
             const Text(
               'Scan this QR on any piece to auto-add Inward or Outward Sale.',
@@ -182,16 +374,8 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
           ],
         ),
         actions: [
-          AppSecondaryButton(
-            label: 'PNG',
-            icon: Icons.image_outlined,
-            onPressed: () => _downloadQrPng(code),
-          ),
-          AppSecondaryButton(
-            label: 'PDF',
-            icon: Icons.picture_as_pdf_outlined,
-            onPressed: () => _downloadQrPdf(code),
-          ),
+          AppSecondaryButton(label: 'PNG', icon: Icons.image_outlined, onPressed: () => _downloadQrPng(code)),
+          AppSecondaryButton(label: 'PDF', icon: Icons.picture_as_pdf_outlined, onPressed: () => _downloadQrPdf(code)),
           AppSecondaryButton(
             label: 'Use For Scan',
             icon: Icons.qr_code_scanner,
@@ -204,10 +388,7 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
               _skuFocusNode.requestFocus();
             },
           ),
-          AppPrimaryButton(
-            label: 'Close',
-            onPressed: () => Navigator.of(ctx).pop(),
-          ),
+          AppPrimaryButton(label: 'Close', onPressed: () => Navigator.of(ctx).pop()),
         ],
       ),
     );
@@ -251,31 +432,16 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
               ),
             ),
             const SizedBox(height: AppSpacing.sm),
-            Text(
-              previewCode,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-            ),
+            Text(previewCode, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
             const SizedBox(height: AppSpacing.sm),
             Wrap(
               spacing: AppSpacing.xs,
               runSpacing: AppSpacing.xs,
               alignment: WrapAlignment.center,
               children: [
-                AppSecondaryButton(
-                  label: 'PNG',
-                  icon: Icons.image_outlined,
-                  onPressed: () => _downloadQrPng(previewCode),
-                ),
-                AppSecondaryButton(
-                  label: 'PDF',
-                  icon: Icons.picture_as_pdf_outlined,
-                  onPressed: () => _downloadQrPdf(previewCode),
-                ),
-                AppSecondaryButton(
-                  label: 'Zoom',
-                  icon: Icons.fullscreen,
-                  onPressed: () => _showLargeQrDialog(previewCode),
-                ),
+                AppSecondaryButton(label: 'PNG', icon: Icons.image_outlined, onPressed: () => _downloadQrPng(previewCode)),
+                AppSecondaryButton(label: 'PDF', icon: Icons.picture_as_pdf_outlined, onPressed: () => _downloadQrPdf(previewCode)),
+                AppSecondaryButton(label: 'Folder', icon: Icons.folder_open_outlined, onPressed: _openQrFolder),
               ],
             ),
           ],
@@ -290,16 +456,23 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
 
     final isWide = MediaQuery.sizeOf(context).width >= 960;
 
+    final visibleMovements = _movementFilter == 'All'
+        ? _movements
+        : _movements.where((m) => m.movementType == _movementFilter).toList();
+    final visibleSales = _channelFilter == 'All'
+        ? _sales
+        : _sales.where((s) => s.channel == _channelFilter).toList();
+
     final entryCard = AppSectionCard(
-      title: 'Quick Entry & QR Scan-to-Inward',
-      subtitle: 'QR scanner se piece scan karein — Enter dabte hi automatic entry save hogi',
+      title: 'Quick Entry & QR Scan-to-Inward / Outward',
+      subtitle: 'Piece QR scan karein ya manual entry karein (backdate supported)',
       icon: Icons.qr_code_scanner,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ResponsiveGrid(
-            minItemWidth: 200,
-            maxColumns: 3,
+            minItemWidth: 190,
+            maxColumns: 4,
             children: [
               AppDropdownField<String>(
                 label: 'Entry Type',
@@ -336,6 +509,13 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
                 prefixIcon: Icons.numbers,
                 keyboardType: TextInputType.number,
               ),
+              AppTextField(
+                label: 'Entry Date',
+                readOnly: true,
+                controller: _dateCtrl,
+                prefixIcon: Icons.calendar_today_outlined,
+                onTap: _pickDate,
+              ),
             ],
           ),
           const SizedBox(height: AppSpacing.md),
@@ -360,11 +540,7 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
             runSpacing: AppSpacing.sm,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              AppPrimaryButton(
-                label: 'Save Entry',
-                icon: Icons.save_outlined,
-                onPressed: () => _save(),
-              ),
+              AppPrimaryButton(label: 'Save Entry', icon: Icons.save_outlined, onPressed: () => _save()),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -388,8 +564,8 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
     );
 
     return AppPageContainer(
-      title: 'Inward & Daily Sales (QR Enabled)',
-      subtitle: 'Piece QR scan se instant Fresh Inward, Return Inward ya 12-Channel Sale',
+      title: 'Inward & Outward Sales (QR Enabled)',
+      subtitle: 'Piece QR scan se instant Fresh Inward, Return Inward ya 12-Channel Outward Sale',
       maxWidth: 1600,
       onRefresh: _load,
       children: [
@@ -410,48 +586,91 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
         const SizedBox(height: AppSpacing.lg),
         if (_mode == 'portal_sale')
           AppSectionCard(
-            title: 'Recent Portal Sales (${_sales.length})',
+            title: 'Outward Portal Sales (${visibleSales.length})',
             icon: Icons.shopping_bag_outlined,
-            child: _sales.isEmpty
-                ? const AppEmptyState(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 220,
+                  child: AppDropdownField<String>(
+                    label: 'Filter by Sales Channel',
+                    value: _channelFilter,
+                    items: [
+                      const DropdownMenuItem(value: 'All', child: Text('All 12 Channels')),
+                      ...InventoryFormulas.salesChannels.map(
+                        (c) => DropdownMenuItem(value: c, child: Text(c)),
+                      ),
+                    ],
+                    onChanged: (v) => setState(() => _channelFilter = v ?? 'All'),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                if (visibleSales.isEmpty)
+                  const AppEmptyState(
                     icon: Icons.shopping_bag_outlined,
-                    title: 'No Sales Recorded',
-                    message: 'Scan a piece QR or add daily portal sales above.',
+                    title: 'No Sales Found',
+                    message: 'Scan a piece QR or adjust the channel filter.',
                   )
-                : AppDataTable(
-                    columnSpacing: 16,
-                    horizontalMargin: 14,
-                    columns: const ['Sale\nDate', 'SKU', 'Sales\nChannel', 'Quantity', 'QR\nCode'],
-                    rows: _sales
+                else
+                  AppDataTable(
+                    columnSpacing: 14,
+                    horizontalMargin: 12,
+                    columns: const ['Sale\nDate', 'SKU', 'Sales\nChannel', 'Quantity', 'QR', 'Actions'],
+                    rows: visibleSales
                         .map((s) => [
                               Text(s.saleDate),
                               Text(s.skuCode, style: const TextStyle(fontWeight: FontWeight.w600)),
                               AppStatusBadge(label: s.channel, tone: AppStatusTone.info),
                               Text('${s.qty}', style: const TextStyle(fontWeight: FontWeight.w700)),
                               IconButton(
-                                tooltip: 'Show QR Code',
+                                tooltip: 'Show / Download QR',
                                 icon: const Icon(Icons.qr_code_2, size: 20),
                                 onPressed: () => _showLargeQrDialog(s.skuCode),
+                              ),
+                              AppRowActions(
+                                onEdit: () => _editSale(s),
+                                onDelete: () => _deleteSale(s),
                               ),
                             ])
                         .toList(),
                   ),
+              ],
+            ),
           )
         else
           AppSectionCard(
-            title: 'Recent Inward Entries (${_movements.length})',
+            title: 'Inward Entries (${visibleMovements.length})',
             icon: Icons.move_to_inbox_outlined,
-            child: _movements.isEmpty
-                ? const AppEmptyState(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 220,
+                  child: AppDropdownField<String>(
+                    label: 'Filter Inward Type',
+                    value: _movementFilter,
+                    items: const [
+                      DropdownMenuItem(value: 'All', child: Text('All (Fresh + Return)')),
+                      DropdownMenuItem(value: 'fresh_inward', child: Text('Fresh Inward Only')),
+                      DropdownMenuItem(value: 'return_inward', child: Text('Return Inward Only')),
+                    ],
+                    onChanged: (v) => setState(() => _movementFilter = v ?? 'All'),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                if (visibleMovements.isEmpty)
+                  const AppEmptyState(
                     icon: Icons.move_to_inbox_outlined,
-                    title: 'No Inward Entries',
-                    message: 'Scan a piece QR or add Fresh / Return Inward entries above.',
+                    title: 'No Inward Entries Found',
+                    message: 'Scan a piece QR or adjust the inward type filter.',
                   )
-                : AppDataTable(
-                    columnSpacing: 16,
-                    horizontalMargin: 14,
-                    columns: const ['Movement\nDate', 'Movement\nType', 'SKU', 'Quantity', 'Notes', 'QR\nCode'],
-                    rows: _movements
+                else
+                  AppDataTable(
+                    columnSpacing: 14,
+                    horizontalMargin: 12,
+                    columns: const ['Movement\nDate', 'Movement\nType', 'SKU', 'Quantity', 'Notes', 'QR', 'Actions'],
+                    rows: visibleMovements
                         .map((m) => [
                               Text(m.movementDate),
                               AppStatusBadge(
@@ -464,13 +683,19 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
                               Text('${m.qty}', style: const TextStyle(fontWeight: FontWeight.w700)),
                               Text((m.notes?.isNotEmpty ?? false) ? m.notes! : '—'),
                               IconButton(
-                                tooltip: 'Show QR Code',
+                                tooltip: 'Show / Download QR',
                                 icon: const Icon(Icons.qr_code_2, size: 20),
                                 onPressed: () => _showLargeQrDialog(m.skuCode),
+                              ),
+                              AppRowActions(
+                                onEdit: () => _editMovement(m),
+                                onDelete: () => _deleteMovement(m),
                               ),
                             ])
                         .toList(),
                   ),
+              ],
+            ),
           ),
       ],
     );

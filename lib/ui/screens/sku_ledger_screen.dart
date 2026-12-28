@@ -111,6 +111,7 @@ class _SkuLedgerScreenState extends State<SkuLedgerScreen> {
   @override
   Widget build(BuildContext context) {
     final r = widget.summary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       appBar: AppBar(title: Text('SKU Ledger — ${r.sku.skuCode}')),
       body: _loading
@@ -126,14 +127,14 @@ class _SkuLedgerScreenState extends State<SkuLedgerScreen> {
                     SummaryCard(
                       title: 'Office Stock',
                       value: '${r.officeInventory}',
-                      accentColor: AppColors.navyPrimary,
+                      accentColor: isDark ? const Color(0xFF93C5FD) : AppColors.navyPrimary,
                       icon: Icons.inventory_2_outlined,
                     ),
                     SummaryCard(
                       title: 'Last 30 Days Sale',
                       value: '${r.last30DaysSale}',
                       subtitle: 'Avg ${r.avgSalePerDay.toStringAsFixed(2)}/day',
-                      accentColor: AppColors.slateSecondary,
+                      accentColor: isDark ? const Color(0xFFCBD5E1) : AppColors.slateSecondary,
                       icon: Icons.trending_up,
                     ),
                     SummaryCard(

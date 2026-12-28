@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
+import '../../core/utils/date_utils.dart';
 import '../../core/utils/inventory_formulas.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/stock_repository.dart';
@@ -25,6 +26,9 @@ class _EmbScreenState extends State<EmbScreen> {
   final _colourCtrl = TextEditingController();
   final _partCtrl = TextEditingController(text: 'SUIT');
   final _qtyCtrl = TextEditingController();
+  final _dateCtrl = TextEditingController();
+  DateTime _selectedDate = DateTime.now();
+  String _partFilter = 'All';
   _EmbFilter _filter = _EmbFilter.all;
 
   List<EmbProgram> _items = [];
@@ -33,6 +37,7 @@ class _EmbScreenState extends State<EmbScreen> {
   @override
   void initState() {
     super.initState();
+    _dateCtrl.text = AppDateUtils.toIsoDate(_selectedDate);
     _load();
   }
 
@@ -44,7 +49,24 @@ class _EmbScreenState extends State<EmbScreen> {
     _colourCtrl.dispose();
     _partCtrl.dispose();
     _qtyCtrl.dispose();
+    _dateCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year + 2),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _selectedDate = picked;
+        _dateCtrl.text = AppDateUtils.toIsoDate(picked);
+      });
+    }
   }
 
   Future<void> _load() async {
@@ -65,7 +87,7 @@ class _EmbScreenState extends State<EmbScreen> {
     await _repo.upsertEmbProgram(
       challanNo: _challanCtrl.text.trim().isEmpty ? 'CH-AUTO' : _challanCtrl.text.trim(),
       poNo: _poCtrl.text.trim(),
-      issueDate: DateTime.now(),
+      issueDate: _selectedDate,
       skuCode: _skuCtrl.text.trim(),
       colour: _colourCtrl.text.trim(),
       part: _partCtrl.text.trim().isEmpty ? 'SUIT' : _partCtrl.text.trim(),
@@ -98,6 +120,15 @@ class _EmbScreenState extends State<EmbScreen> {
     final newRecv = int.tryParse(recvCtrl.text.trim()) ?? e.receivedQty;
     recvCtrl.dispose();
     if (ok == true) {
+      if (newRecv > e.issueQty) {
+        final allow = await AppConfirmDialog.show(
+          context,
+          title: 'Over-Receive Warning',
+          message: 'Received qty ($newRecv) exceeds issued qty (${e.issueQty}). Save anyway?',
+          confirmLabel: 'Save Anyway',
+        );
+        if (!allow) return;
+      }
       await _repo.upsertEmbProgram(
         embUuid: e.embUuid,
         challanNo: e.issueChallanNo,
@@ -107,12 +138,90 @@ class _EmbScreenState extends State<EmbScreen> {
         colour: e.colour,
         part: e.part,
         issueQty: e.issueQty,
-        receivedQty: newRecv,
+        receivedQty: newRecv < 0 ? 0 : newRecv,
         remark: e.remark,
       );
       await _load();
       if (mounted) AppSnackbar.success(context, 'Received qty updated!');
     }
+  }
+
+  Future<void> _editEmbDialog(EmbProgram e) async {
+    final challanCtrl = TextEditingController(text: e.issueChallanNo);
+    final colourCtrl = TextEditingController(text: e.colour);
+    final partCtrl = TextEditingController(text: e.part);
+    final qtyCtrl = TextEditingController(text: e.issueQty.toString());
+    final remarkCtrl = TextEditingController(text: e.remark ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Edit EMB — ${e.skuCode}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppTextField(controller: challanCtrl, label: 'Challan No.'),
+              const SizedBox(height: AppSpacing.sm),
+              AppTextField(controller: colourCtrl, label: 'Colour'),
+              const SizedBox(height: AppSpacing.sm),
+              AppTextField(controller: partCtrl, label: 'Part'),
+              const SizedBox(height: AppSpacing.sm),
+              AppTextField(controller: qtyCtrl, label: 'Issue Piece', keyboardType: TextInputType.number),
+              const SizedBox(height: AppSpacing.sm),
+              AppTextField(controller: remarkCtrl, label: 'Remark'),
+            ],
+          ),
+        ),
+        actions: [
+          AppSecondaryButton(label: 'Cancel', onPressed: () => Navigator.of(ctx).pop(false)),
+          AppPrimaryButton(label: 'Save', onPressed: () => Navigator.of(ctx).pop(true)),
+        ],
+      ),
+    );
+    final qty = int.tryParse(qtyCtrl.text.trim()) ?? e.issueQty;
+    final challan = challanCtrl.text.trim();
+    final colour = colourCtrl.text.trim();
+    final part = partCtrl.text.trim();
+    final remark = remarkCtrl.text.trim();
+    challanCtrl.dispose();
+    colourCtrl.dispose();
+    partCtrl.dispose();
+    qtyCtrl.dispose();
+    remarkCtrl.dispose();
+    if (ok == true && qty > 0) {
+      await _repo.upsertEmbProgram(
+        embUuid: e.embUuid,
+        challanNo: challan.isEmpty ? e.issueChallanNo : challan,
+        poNo: e.poNo,
+        issueDate: DateTime.tryParse(e.issueDate) ?? DateTime.now(),
+        skuCode: e.skuCode,
+        colour: colour,
+        part: part.isEmpty ? e.part : part,
+        issueQty: qty,
+        receivedQty: e.receivedQty,
+        remark: remark,
+      );
+      await _load();
+      if (mounted) AppSnackbar.success(context, 'EMB challan updated!');
+    }
+  }
+
+  Future<void> _deleteEmb(EmbProgram e) async {
+    final ok = await AppConfirmDialog.show(
+      context,
+      title: 'Delete EMB Challan?',
+      message: 'Move ${e.skuCode} (${e.issueChallanNo}) to Recycle Bin?',
+      confirmLabel: 'Move to Trash',
+      destructive: true,
+    );
+    if (!ok) return;
+    await _repo.softDeleteRecord(
+      table: EmbProgram.tableName,
+      idColumn: 'emb_uuid',
+      idValue: e.embUuid,
+    );
+    await _load();
+    if (mounted) AppSnackbar.warning(context, 'EMB challan moved to Trash.');
   }
 
   @override
@@ -124,11 +233,24 @@ class _EmbScreenState extends State<EmbScreen> {
     final totalPend = _items.fold<int>(0, (s, e) => s + e.pendingQty);
     final pendCount = _items.where((e) => e.pendingQty > 0).length;
 
-    final visible = switch (_filter) {
-      _EmbFilter.all => _items,
-      _EmbFilter.pendingOnly => _items.where((e) => e.pendingQty > 0).toList(),
-      _EmbFilter.done => _items.where((e) => e.pendingQty <= 0).toList(),
-    };
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final parts = <String>{
+      'All',
+      ..._items.map((e) => e.part.trim().toUpperCase()).where((p) => p.isNotEmpty),
+    }.toList()
+      ..sort();
+    final safePart = parts.contains(_partFilter) ? _partFilter : 'All';
+
+    final visible = _items.where((e) {
+      final statusOk = switch (_filter) {
+        _EmbFilter.all => true,
+        _EmbFilter.pendingOnly => e.pendingQty > 0,
+        _EmbFilter.done => e.pendingQty <= 0,
+      };
+      if (!statusOk) return false;
+      if (safePart != 'All' && e.part.trim().toUpperCase() != safePart) return false;
+      return true;
+    }).toList();
 
     return AppPageContainer(
       title: 'EMB Program (Job-Work)',
@@ -144,8 +266,9 @@ class _EmbScreenState extends State<EmbScreen> {
               title: 'Total Issued',
               value: '$totalIssued',
               subtitle: '${_items.length} challans',
-              accentColor: AppColors.navyPrimary,
+              accentColor: isDark ? const Color(0xFF93C5FD) : AppColors.navyPrimary,
               icon: Icons.auto_awesome_outlined,
+              selected: _filter == _EmbFilter.all,
               onTap: () => setState(() => _filter = _EmbFilter.all),
             ),
             SummaryCard(
@@ -202,6 +325,17 @@ class _EmbScreenState extends State<EmbScreen> {
                   AppTextField(controller: _qtyCtrl, label: 'Issue Qty', keyboardType: TextInputType.number),
                 ],
               ),
+              const SizedBox(height: AppSpacing.sm),
+              SizedBox(
+                width: 200,
+                child: AppTextField(
+                  controller: _dateCtrl,
+                  label: 'Issue Date',
+                  readOnly: true,
+                  prefixIcon: Icons.calendar_today_outlined,
+                  onTap: _pickDate,
+                ),
+              ),
               const SizedBox(height: AppSpacing.md),
               AppPrimaryButton(label: 'Add EMB Issue', icon: Icons.add, onPressed: _save),
             ],
@@ -209,12 +343,22 @@ class _EmbScreenState extends State<EmbScreen> {
         ),
         const SizedBox(height: AppSpacing.md),
         Wrap(
-          spacing: AppSpacing.sm,
-          runSpacing: AppSpacing.xs,
+          spacing: AppSpacing.md,
+          runSpacing: AppSpacing.sm,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _filterBtn('All (${_items.length})', _EmbFilter.all),
             _filterBtn('Pending ($pendCount)', _EmbFilter.pendingOnly),
             _filterBtn('Done (${_items.length - pendCount})', _EmbFilter.done),
+            SizedBox(
+              width: 170,
+              child: AppDropdownField<String>(
+                label: 'Filter Part',
+                value: safePart,
+                items: parts.map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
+                onChanged: (v) => setState(() => _partFilter = v ?? 'All'),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: AppSpacing.md),
@@ -239,7 +383,8 @@ class _EmbScreenState extends State<EmbScreen> {
               'Pending\nPiece',
               'Days',
               'Status',
-              'Action',
+              'Recv',
+              'Actions',
             ],
             rows: visible.map((e) {
               final dt = DateTime.tryParse(e.issueDate) ?? DateTime.now();
@@ -261,6 +406,10 @@ class _EmbScreenState extends State<EmbScreen> {
                   tone: e.status == 'DONE' ? AppStatusTone.success : AppStatusTone.warning,
                 ),
                 AppSecondaryButton(label: 'Receive', onPressed: () => _receiveDialog(e)),
+                AppRowActions(
+                  onEdit: () => _editEmbDialog(e),
+                  onDelete: () => _deleteEmb(e),
+                ),
               ];
             }).toList(),
           ),

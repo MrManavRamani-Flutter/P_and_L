@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../services/branding/app_branding_service.dart';
 import '../../services/security/app_lock_service.dart';
@@ -95,7 +94,7 @@ class _LockScreenState extends State<LockScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(AppSpacing.lg),
@@ -129,6 +128,10 @@ class _LockScreenState extends State<LockScreen> {
           label: 'Enter PIN / Passcode',
           hint: 'Minimum 4 digits',
           prefixIcon: Icons.password_outlined,
+          obscureText: true,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _unlock(),
         ),
         const SizedBox(height: AppSpacing.md),
         AppPrimaryButton(
@@ -203,6 +206,9 @@ class _LockScreenState extends State<LockScreen> {
             label: 'New PIN / Passcode',
             hint: 'Minimum 4 digits',
             prefixIcon: Icons.lock_reset_outlined,
+            obscureText: true,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _resetPin(),
           ),
           const SizedBox(height: AppSpacing.md),
           AppPrimaryButton(

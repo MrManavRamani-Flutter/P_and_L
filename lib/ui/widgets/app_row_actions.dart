@@ -16,6 +16,9 @@ class AppRowActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final editColor = isDark ? const Color(0xFF93C5FD) : AppColors.navyPrimary;
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -24,7 +27,7 @@ class AppRowActions extends StatelessWidget {
             tooltip: 'Edit',
             visualDensity: VisualDensity.compact,
             onPressed: onEdit,
-            icon: const Icon(Icons.edit_outlined, size: 19, color: AppColors.navyPrimary),
+            icon: Icon(Icons.edit_outlined, size: 19, color: editColor),
           ),
         if (onEdit != null && onDelete != null) const SizedBox(width: AppSpacing.xs),
         if (onDelete != null)

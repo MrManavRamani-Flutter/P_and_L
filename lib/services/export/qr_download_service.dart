@@ -175,3 +175,4 @@ class QrDownloadService {
     return file.writeAsBytes(bytes);
   }
 }
+

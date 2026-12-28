@@ -4,7 +4,8 @@ import 'package:flutter/services.dart';
 import '../../core/theme/app_spacing.dart';
 
 /// Consistent labeled text field — 100% Light & Dark theme aware.
-class AppTextField extends StatelessWidget {
+/// Supports optional password/PIN masking (`obscureText: true`) with eye toggle.
+class AppTextField extends StatefulWidget {
   final TextEditingController? controller;
   final FocusNode? focusNode;
   final String label;
@@ -18,6 +19,7 @@ class AppTextField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
   final bool autofocus;
+  final bool obscureText;
   final int maxLines;
   final bool readOnly;
   final VoidCallback? onTap;
@@ -37,10 +39,24 @@ class AppTextField extends StatelessWidget {
     this.onChanged,
     this.onSubmitted,
     this.autofocus = false,
+    this.obscureText = false,
     this.maxLines = 1,
     this.readOnly = false,
     this.onTap,
   });
+
+  @override
+  State<AppTextField> createState() => _AppTextFieldState();
+}
+
+class _AppTextFieldState extends State<AppTextField> {
+  late bool _obscured;
+
+  @override
+  void initState() {
+    super.initState();
+    _obscured = widget.obscureText;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +66,7 @@ class AppTextField extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          label,
+          widget.label,
           softWrap: true,
           style: theme.textTheme.labelMedium?.copyWith(
             color: theme.colorScheme.onSurface,
@@ -58,26 +74,37 @@ class AppTextField extends StatelessWidget {
         ),
         const SizedBox(height: AppSpacing.xs + 2),
         TextFormField(
-          controller: controller,
-          focusNode: focusNode,
-          autofocus: autofocus,
-          keyboardType: keyboardType,
-          textInputAction: textInputAction,
-          inputFormatters: inputFormatters,
-          validator: validator,
-          onChanged: onChanged,
-          onFieldSubmitted: onSubmitted,
-          maxLines: maxLines,
-          readOnly: readOnly,
-          onTap: onTap,
+          controller: widget.controller,
+          focusNode: widget.focusNode,
+          autofocus: widget.autofocus,
+          obscureText: _obscured,
+          keyboardType: widget.keyboardType,
+          textInputAction: widget.textInputAction,
+          inputFormatters: widget.inputFormatters,
+          validator: widget.validator,
+          onChanged: widget.onChanged,
+          onFieldSubmitted: widget.onSubmitted,
+          maxLines: widget.obscureText ? 1 : widget.maxLines,
+          readOnly: widget.readOnly,
+          onTap: widget.onTap,
           cursorColor: theme.brightness == Brightness.dark
               ? Colors.white
               : const Color(0xFF0F172A),
           style: TextStyle(color: theme.colorScheme.onSurface),
           decoration: InputDecoration(
-            hintText: hint,
-            helperText: helperText,
-            prefixIcon: prefixIcon == null ? null : Icon(prefixIcon, size: 19),
+            hintText: widget.hint,
+            helperText: widget.helperText,
+            prefixIcon: widget.prefixIcon == null ? null : Icon(widget.prefixIcon, size: 19),
+            suffixIcon: widget.obscureText
+                ? IconButton(
+                    tooltip: _obscured ? 'Show' : 'Hide',
+                    icon: Icon(
+                      _obscured ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                      size: 19,
+                    ),
+                    onPressed: () => setState(() => _obscured = !_obscured),
+                  )
+                : null,
           ),
         ),
       ],

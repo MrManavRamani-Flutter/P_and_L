@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
 import '../../core/utils/money_utils.dart';
+import '../../data/models/models.dart';
 import '../../data/repositories/stock_repository.dart';
 import '../widgets/widgets.dart';
 import 'sku_ledger_screen.dart';
@@ -22,6 +23,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
   List<InventorySummaryRow> _rows = [];
   bool _loading = true;
   _StockFilter _filter = _StockFilter.all;
+  String _sizeFilter = 'All';
+  bool _onlyHighAge = false;
 
   @override
   void initState() {
@@ -39,20 +42,32 @@ class _InventoryScreenState extends State<InventoryScreen> {
   }
 
   /// Compact colored pill mimicking Google Sheet conditional formatting.
-  Widget _cellPill(String text, Color fg, Color bg, {bool bold = true}) {
+  /// 100% crisp in BOTH Light Mode and Dark Mode.
+  Widget _cellPill(String text, Color fg, Color lightBg, {bool bold = true}) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final effectiveFg = isDark
+        ? (fg == AppColors.loss
+            ? const Color(0xFFFCA5A5)
+            : fg == AppColors.warning
+                ? const Color(0xFFFCD34D)
+                : fg == AppColors.profit
+                    ? const Color(0xFF6EE7B7)
+                    : fg)
+        : fg;
+    final effectiveBg = isDark ? fg.withValues(alpha: 0.22) : lightBg;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
       decoration: BoxDecoration(
-        color: bg,
+        color: effectiveBg,
         borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: fg.withValues(alpha: 0.28)),
+        border: Border.all(color: effectiveFg.withValues(alpha: 0.32)),
       ),
       child: Text(
         text,
         style: TextStyle(
           fontSize: 11.5,
           fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
-          color: fg,
+          color: effectiveFg,
         ),
       ),
     );
@@ -83,14 +98,15 @@ class _InventoryScreenState extends State<InventoryScreen> {
   }
 
   Widget _pReqCell(double pReq) {
-    final label = pReq.toStringAsFixed(0);
     if (pReq > 0) {
+      // Never show "0" inside a red reorder pill (e.g. 0.4 -> 1).
+      final label = '${pReq.ceil()}';
       return _cellPill(label, AppColors.loss, AppColors.lossBg);
     }
     if (pReq.round() == 0) {
       return _cellPill('0', AppColors.warning, AppColors.warningBg);
     }
-    return _cellPill(label, AppColors.profit, AppColors.profitBg);
+    return _cellPill(pReq.toStringAsFixed(0), AppColors.profit, AppColors.profitBg);
   }
 
   Widget _pendingCell(int qty) {
@@ -166,20 +182,28 @@ class _InventoryScreenState extends State<InventoryScreen> {
     );
 
     if (ok == true && skuCtrl.text.trim().isNotEmpty) {
-      await _repo.upsertSku(
-        skuUuid: existing?.sku.skuUuid,
-        skuCode: skuCtrl.text.trim(),
-        styleCode: styleCtrl.text.trim(),
-        size: sizeCtrl.text.trim(),
-        openingStock: int.tryParse(openCtrl.text.trim()) ?? 0,
-        fabricLeadDays: int.tryParse(fabCtrl.text.trim()) ?? 10,
-        workLeadDays: int.tryParse(workCtrl.text.trim()) ?? 10,
-        silaiLeadDays: int.tryParse(silaiCtrl.text.trim()) ?? 10,
-        price2025Rupees: double.tryParse(p25Ctrl.text.trim()) ?? 0,
-        price2026Rupees: double.tryParse(p26Ctrl.text.trim()) ?? 0,
-      );
-      await _load();
-      if (mounted) AppSnackbar.success(context, 'SKU saved cleanly!');
+      final code = skuCtrl.text.trim().toUpperCase();
+      final exists = await _repo.skuCodeExists(code, excludeUuid: existing?.sku.skuUuid);
+      if (exists) {
+        if (mounted) {
+          AppSnackbar.warning(context, 'SKU "$code" already exists! Edit the existing row instead.');
+        }
+      } else {
+        await _repo.upsertSku(
+          skuUuid: existing?.sku.skuUuid,
+          skuCode: code,
+          styleCode: styleCtrl.text.trim(),
+          size: sizeCtrl.text.trim(),
+          openingStock: (int.tryParse(openCtrl.text.trim()) ?? 0).clamp(0, 1000000),
+          fabricLeadDays: (int.tryParse(fabCtrl.text.trim()) ?? 10).clamp(0, 365),
+          workLeadDays: (int.tryParse(workCtrl.text.trim()) ?? 10).clamp(0, 365),
+          silaiLeadDays: (int.tryParse(silaiCtrl.text.trim()) ?? 10).clamp(0, 365),
+          price2025Rupees: (double.tryParse(p25Ctrl.text.trim()) ?? 0).clamp(0, 10000000),
+          price2026Rupees: (double.tryParse(p26Ctrl.text.trim()) ?? 0).clamp(0, 10000000),
+        );
+        await _load();
+        if (mounted) AppSnackbar.success(context, 'SKU "$code" saved cleanly!');
+      }
     }
 
     skuCtrl.dispose();
@@ -221,14 +245,27 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final silaiPendCount = _rows.where((r) => r.silaiPending > 0).length;
     final embPendCount = _rows.where((r) => r.embPending > 0).length;
 
-    final visible = switch (_filter) {
-      _StockFilter.all => _rows,
-      _StockFilter.outOfStock => _rows.where((r) => r.officeInventory <= 0).toList(),
-      _StockFilter.lowStock => _rows.where((r) => r.officeInventory > 0 && r.officeInventory <= 3).toList(),
-      _StockFilter.requirement => _rows.where((r) => r.productionRequirement > 0).toList(),
-      _StockFilter.silaiPending => _rows.where((r) => r.silaiPending > 0).toList(),
-      _StockFilter.embPending => _rows.where((r) => r.embPending > 0).toList(),
-    };
+    final sizes = <String>{
+      'All',
+      ..._rows.map((r) => r.sku.size.trim().toUpperCase()).where((s) => s.isNotEmpty),
+    }.toList()
+      ..sort();
+    final safeSize = sizes.contains(_sizeFilter) ? _sizeFilter : 'All';
+
+    final visible = _rows.where((r) {
+      final matchesCard = switch (_filter) {
+        _StockFilter.all => true,
+        _StockFilter.outOfStock => r.officeInventory <= 0,
+        _StockFilter.lowStock => r.officeInventory > 0 && r.officeInventory <= 3,
+        _StockFilter.requirement => r.productionRequirement > 0,
+        _StockFilter.silaiPending => r.silaiPending > 0,
+        _StockFilter.embPending => r.embPending > 0,
+      };
+      if (!matchesCard) return false;
+      if (safeSize != 'All' && r.sku.size.trim().toUpperCase() != safeSize) return false;
+      if (_onlyHighAge && (r.stockAgeDays == null || r.stockAgeDays! < 90)) return false;
+      return true;
+    }).toList();
 
     return AppPageContainer(
       title: 'Stock Master',
@@ -307,6 +344,37 @@ class _InventoryScreenState extends State<InventoryScreen> {
               selected: _filter == _StockFilter.embPending,
               onTap: () => setState(() => _filter = _StockFilter.embPending),
             ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        Wrap(
+          spacing: AppSpacing.md,
+          runSpacing: AppSpacing.sm,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SizedBox(
+              width: 150,
+              child: AppDropdownField<String>(
+                label: 'Filter by Size',
+                value: safeSize,
+                items: sizes.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                onChanged: (v) => setState(() => _sizeFilter = v ?? 'All'),
+              ),
+            ),
+            FilterChip(
+              label: const Text('Slow / High Age (≥ 90d)'),
+              selected: _onlyHighAge,
+              onSelected: (val) => setState(() => _onlyHighAge = val),
+            ),
+            if (safeSize != 'All' || _onlyHighAge)
+              AppSecondaryButton(
+                label: 'Reset Extra Filters',
+                icon: Icons.filter_alt_off_outlined,
+                onPressed: () => setState(() {
+                  _sizeFilter = 'All';
+                  _onlyHighAge = false;
+                }),
+              ),
           ],
         ),
         const SizedBox(height: AppSpacing.md),
@@ -389,6 +457,31 @@ class _InventoryScreenState extends State<InventoryScreen> {
                             : Theme.of(context).colorScheme.primary,
                       ),
                       onPressed: () => _openSkuDialog(r),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete SKU (Move to Trash)',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                      icon: const Icon(Icons.delete_outline, size: 16, color: AppColors.loss),
+                      onPressed: () async {
+                        final ok = await AppConfirmDialog.show(
+                          context,
+                          title: 'Delete SKU "${r.sku.skuCode}"?',
+                          message: 'This moves the SKU to Recycle Bin. You can restore it anytime.',
+                          confirmLabel: 'Move to Trash',
+                          destructive: true,
+                        );
+                        if (!ok) return;
+                        await _repo.softDeleteRecord(
+                          table: SkuItem.tableName,
+                          idColumn: SkuItem.colUuid,
+                          idValue: r.sku.skuUuid,
+                        );
+                        await _load();
+                        if (mounted) {
+                          AppSnackbar.warning(context, 'SKU "${r.sku.skuCode}" moved to Trash.');
+                        }
+                      },
                     ),
                   ],
                 ),

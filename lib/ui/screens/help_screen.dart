@@ -76,46 +76,48 @@ class HelpScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: AppSpacing.lg),
-        const AppSectionCard(
+        AppSectionCard(
           title: '2. Formulas Kaise Kaam Karte Hain (Auto-Calculated)',
           icon: Icons.calculate_outlined,
           child: Column(
             children: [
-              AppStatRow(
+              const AppStatRow(
                 label: 'Office Stock (F)',
                 value: 'Opening + Fresh Inward + Return Inward − Sales',
                 emphasize: true,
               ),
-              Divider(),
-              AppStatRow(
+              const Divider(),
+              const AppStatRow(
                 label: 'Avg Sale / Day (J)',
                 value: 'Last 30 Days Sale ÷ 30',
               ),
-              Divider(),
-              AppStatRow(
+              const Divider(),
+              const AppStatRow(
                 label: 'Stock Age (K)',
                 value: 'Office Stock ÷ Avg Sale/Day (kitne din chalega)',
               ),
-              Divider(),
-              AppStatRow(
+              const Divider(),
+              const AppStatRow(
                 label: 'Total Lead Time (L)',
                 value: 'Fabric Days + Work Days + Silai Days',
               ),
-              Divider(),
+              const Divider(),
               AppStatRow(
                 label: 'P req. / Reorder Qty (M)',
                 value: '(Lead × Avg/Day) − Office Stock − Silai Pending − EMB Pending',
                 emphasize: true,
-                valueColor: AppColors.navyPrimary,
+                valueColor: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xFF93C5FD)
+                    : AppColors.navyPrimary,
                 backgroundColor: AppColors.accentSoft,
               ),
-              Divider(),
-              AppStatRow(
+              const Divider(),
+              const AppStatRow(
                 label: 'Silai Pending (N)',
                 value: 'Given Qty − SUM(All Received Lots)',
               ),
-              Divider(),
-              AppStatRow(
+              const Divider(),
+              const AppStatRow(
                 label: 'EMB Pending & Days',
                 value: 'Issued − Received  •  Exact Calendar Days (DAYS360 bug fixed)',
               ),
