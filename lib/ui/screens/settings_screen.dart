@@ -84,27 +84,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
       AppSnackbar.warning(context, 'Enter PIN (4+ chars), security question, and answer.');
       return;
     }
-    await AppLockService.instance.setupLock(
-      pin: pin,
-      securityQuestion: question,
-      securityAnswer: answer,
-    );
-    _pinCtrl.clear();
-    _answerCtrl.clear();
-    await _load();
-    if (!mounted) return;
-    AppSnackbar.success(context, 'App Lock enabled! Next launch will ask for PIN.');
+    try {
+      await AppLockService.instance.setupLock(
+        pin: pin,
+        securityQuestion: question,
+        securityAnswer: answer,
+      );
+      _pinCtrl.clear();
+      _answerCtrl.clear();
+      await _load();
+      if (!mounted) return;
+      AppSnackbar.success(context, 'App Lock enabled! Next launch will ask for PIN.');
+    } catch (e) {
+      if (!mounted) return;
+      AppSnackbar.error(context, 'Could not save lock: $e');
+    }
   }
 
   Future<void> _toggleLock(bool enable) async {
     if (enable && !_hasPin) {
-      AppSnackbar.info(context, 'First set up a PIN below to turn Lock ON.');
+      AppSnackbar.warning(
+        context,
+        'Pehle niche PIN + Security Answer enter karke "Save PIN & Enable Lock" dabaein.',
+      );
       return;
     }
-    await AppLockService.instance.setLockEnabled(enable);
-    await _load();
-    if (!mounted) return;
-    AppSnackbar.success(context, enable ? 'App Lock turned ON.' : 'App Lock turned OFF.');
+    try {
+      await AppLockService.instance.setLockEnabled(enable);
+      await _load();
+      if (!mounted) return;
+      AppSnackbar.success(context, enable ? 'App Lock turned ON.' : 'App Lock turned OFF.');
+    } catch (e) {
+      if (!mounted) return;
+      AppSnackbar.error(context, 'Could not update lock state: $e');
+    }
   }
 
   Future<void> _changePin() async {
