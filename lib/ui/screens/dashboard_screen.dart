@@ -129,6 +129,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       value: MoneyUtils.formatPaise(_monthSummary.expensesPaidPaise),
                       valueColor: AppColors.warning,
                     ),
+                    const SizedBox(height: AppSpacing.md),
+                    AppProgressBar(
+                      label: 'Monthly Collection Progress',
+                      valueText: _monthSummary.grossRevenuePaise <= 0
+                          ? '0%'
+                          : '${((_monthSummary.cashCollectedPaise / _monthSummary.grossRevenuePaise) * 100).clamp(0, 100).toStringAsFixed(1)}%',
+                      progress: _monthSummary.grossRevenuePaise <= 0
+                          ? 0
+                          : (_monthSummary.cashCollectedPaise / _monthSummary.grossRevenuePaise).clamp(0.0, 1.0),
+                      color: AppColors.profit,
+                    ),
                   ],
                 ),
         ),
