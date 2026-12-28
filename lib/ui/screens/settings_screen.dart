@@ -546,7 +546,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 AppInfoBanner(
                   title: 'Last Import Complete: ${_lastImport!.fileName}',
                   message:
-                      'SKUs: ${_lastImport!.skus}  •  Fresh Inward: ${_lastImport!.freshInward}  •  Return Inward: ${_lastImport!.returnInward}  •  Outward Sales: ${_lastImport!.outwardSales}  •  Silai: ${_lastImport!.silai}  •  EMB: ${_lastImport!.emb}',
+                      'SKUs: ${_lastImport!.skus}  •  Fresh Inward: ${_lastImport!.freshInward}  •  Return Inward: ${_lastImport!.returnInward}  •  Outward Sales: ${_lastImport!.outwardSales}  •  Silai: ${_lastImport!.silai} (${_lastImport!.silaiLots} lots)  •  EMB: ${_lastImport!.emb}  •  Skipped: ${_lastImport!.skipped}',
                   tone: AppStatusTone.success,
                   icon: Icons.check_circle_outline,
                 ),
