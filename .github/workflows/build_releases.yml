@@ -32,8 +32,15 @@ jobs:
         run: |
           if [ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
             mkdir -p "$HOME/.android"
-            echo "$ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
-            echo "Fixed Android debug keystore restored."
+            python3 - <<'EOF'
+          import base64, os
+          raw = "".join(os.environ["ANDROID_DEBUG_KEYSTORE_B64"].split()).strip('"').strip("'")
+          # Fix padding if stripped
+          raw += "=" * ((4 - len(raw) % 4) % 4)
+          with open(os.path.expanduser("~/.android/debug.keystore"), "wb") as f:
+              f.write(base64.b64decode(raw))
+          print("Fixed Android debug keystore restored safely!")
+          EOF
           else
             echo "::warning::ANDROID_DEBUG_KEYSTORE_B64 secret missing — Google Sign-In may fail with Error 10!"
           fi
@@ -90,9 +97,7 @@ jobs:
             Write-Host "::error::Missing GitHub Secrets: GOOGLE_DESKTOP_CLIENT_ID and/or GOOGLE_DESKTOP_CLIENT_SECRET"
             exit 1
           }
-          flutter build windows --release `
-            --dart-define=GOOGLE_DESKTOP_CLIENT_ID="$env:GOOGLE_DESKTOP_CLIENT_ID" `
-            --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET="$env:GOOGLE_DESKTOP_CLIENT_SECRET"
+          flutter build windows --release --dart-define="GOOGLE_DESKTOP_CLIENT_ID=$($env:GOOGLE_DESKTOP_CLIENT_ID.Trim())" --dart-define="GOOGLE_DESKTOP_CLIENT_SECRET=$($env:GOOGLE_DESKTOP_CLIENT_SECRET.Trim())"
       - name: Build Single Windows Setup (.exe)
         shell: pwsh
         run: |
