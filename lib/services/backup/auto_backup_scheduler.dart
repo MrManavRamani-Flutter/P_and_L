@@ -412,6 +412,12 @@ class AutoBackupScheduler {
           tier: 'daily',
           referenceDate: now,
         );
+        await AuditLogService.instance.log(
+          action: 'ARCHIVE',
+          table: 'period_archives',
+          recordId: AppDateUtils.toIsoDate(now),
+          summary: 'Background Daily archive updated in Drive/Daily/',
+        );
         // 2. Single consolidated WEEKLY / MONTHLY / YEARLY file (updated in-place!)
         final curWeek = AppDateUtils.weekRange(now).key;
         final curMonth = AppDateUtils.monthRange(now).key;
@@ -419,14 +425,32 @@ class AutoBackupScheduler {
         if (await _readSetting(_kLastWeekKey) != curWeek || now.weekday == DateTime.sunday) {
           await MergeEngine.instance.createPeriodArchive(tier: 'weekly', referenceDate: now);
           await _writeSetting(_kLastWeekKey, curWeek);
+          await AuditLogService.instance.log(
+            action: 'ARCHIVE',
+            table: 'period_archives',
+            recordId: curWeek,
+            summary: 'Background Weekly archive updated in Drive/Weekly/',
+          );
         }
         if (await _readSetting(_kLastMonthKey) != curMonth) {
           await MergeEngine.instance.createPeriodArchive(tier: 'monthly', referenceDate: now);
           await _writeSetting(_kLastMonthKey, curMonth);
+          await AuditLogService.instance.log(
+            action: 'ARCHIVE',
+            table: 'period_archives',
+            recordId: curMonth,
+            summary: 'Background Monthly archive updated in Drive/Monthly/',
+          );
         }
         if (await _readSetting(_kLastYearKey) != curYear) {
           await MergeEngine.instance.createPeriodArchive(tier: 'yearly', referenceDate: now);
           await _writeSetting(_kLastYearKey, curYear);
+          await AuditLogService.instance.log(
+            action: 'ARCHIVE',
+            table: 'period_archives',
+            recordId: curYear,
+            summary: 'Background Yearly archive updated in Drive/Yearly/',
+          );
         }
         // 3. Per-device sync snapshot for multi-device notifications
         await BackupService.instance.createVerifiedLocalBackup(
