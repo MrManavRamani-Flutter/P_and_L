@@ -28,6 +28,20 @@ class AppLockService {
   static const String _kSalt = 'app_lock_salt_v1';
   static const String _kPinHash = 'app_lock_pin_hash_v1';
   static const String _kQuestion = 'app_lock_security_question_v1';
+
+  /// Emits `true` ONLY when BOTH Lock is enabled AND a PIN is configured.
+  /// UI headers listen to this so the Lock button stays hidden when no lock is set.
+  final ValueNotifier<bool> lockActiveNotifier = ValueNotifier<bool>(false);
+
+  Future<bool> refreshLockActiveNotifier() async {
+    final enabled = (await _read(_kEnabled)) == 'true';
+    final hash = await _read(_kPinHash);
+    final active = enabled && hash != null && hash.isNotEmpty;
+    if (lockActiveNotifier.value != active) {
+      lockActiveNotifier.value = active;
+    }
+    return active;
+  }
   static const String _kAnswerHash = 'app_lock_answer_hash_v1';
   static const String _kPinHint = 'app_lock_pin_hint_v1';
 
@@ -135,6 +149,7 @@ class AppLockService {
     }
     await _write(_kEnabled, 'true');
     _unlockedThisSession = true;
+    lockActiveNotifier.value = true;
   }
 
   Future<bool> verifyPin(String pin) async {
@@ -171,11 +186,13 @@ class AppLockService {
     await _write(_kPinHash, _hashWithSalt(newPin, salt));
     await _write(_kEnabled, 'true');
     _unlockedThisSession = true;
+    lockActiveNotifier.value = true;
   }
 
   Future<void> setLockEnabled(bool enabled) async {
     await _write(_kEnabled, enabled ? 'true' : 'false');
     if (!enabled) _unlockedThisSession = true;
+    await refreshLockActiveNotifier();
   }
 
   Future<void> clearLockCompletely() async {
@@ -186,6 +203,7 @@ class AppLockService {
     await _delete(_kAnswerHash);
     await _delete(_kPinHint);
     _unlockedThisSession = true;
+    lockActiveNotifier.value = false;
   }
 
   void lockNow() {

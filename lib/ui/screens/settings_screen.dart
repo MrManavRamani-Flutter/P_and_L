@@ -604,7 +604,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           tone: _lockEnabled ? AppStatusTone.success : AppStatusTone.warning,
           icon: _lockEnabled ? Icons.lock_outline : Icons.lock_open_outlined,
         ),
-        if (_lockEnabled)
+        if (_lockEnabled && _hasPin)
           AppSecondaryButton(
             label: 'Lock Now',
             icon: Icons.lock_outline,

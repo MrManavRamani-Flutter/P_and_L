@@ -4,6 +4,7 @@ import '../../core/strings/strings.dart';
 import '../../core/theme/theme.dart';
 import '../../services/backup/auto_backup_scheduler.dart';
 import '../../services/branding/app_branding_service.dart';
+import '../../services/security/app_lock_service.dart';
 import '../../services/security/audit_log_service.dart';
 import 'backup_notifications_screen.dart';
 import 'data_preview_screen.dart';
@@ -37,6 +38,7 @@ class _HomeShellState extends State<HomeShell> {
     super.initState();
     AutoBackupScheduler.instance.refreshStatus();
     AuditLogService.instance.getActiveOperator();
+    AppLockService.instance.refreshLockActiveNotifier();
   }
 
   void _openProfile() {
@@ -260,13 +262,19 @@ class _HomeShellState extends State<HomeShell> {
               },
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: AppSpacing.sm),
-            child: IconButton(
-              tooltip: SecurityStrings.lockNow,
-              icon: const Icon(Icons.lock_outline),
-              onPressed: widget.onLockNow,
-            ),
+          ValueListenableBuilder<bool>(
+            valueListenable: AppLockService.instance.lockActiveNotifier,
+            builder: (context, lockActive, _) {
+              if (!lockActive) return const SizedBox(width: AppSpacing.sm);
+              return Padding(
+                padding: const EdgeInsets.only(right: AppSpacing.sm),
+                child: IconButton(
+                  tooltip: SecurityStrings.lockNow,
+                  icon: const Icon(Icons.lock_outline),
+                  onPressed: widget.onLockNow,
+                ),
+              );
+            },
           ),
         ],
       ),
