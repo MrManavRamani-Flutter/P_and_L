@@ -320,6 +320,50 @@ class ExcelWorkbookImportService {
     final now = AppDateUtils.nowIsoUtc();
     final dev = DeviceInfoUtils.deviceId;
 
+    // Detect active sheet month/year from INVENTORY DATA header (e.g. "OPENING Stock DEC-2026")
+    var sheetYear = DateTime.now().year;
+    var sheetMonth = DateTime.now().month;
+    const monthMap = {
+      'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6,
+      'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
+    };
+    for (final entry in excel.tables.entries) {
+      if (entry.key.toLowerCase().contains('inventory')) {
+        for (final row in entry.value.rows.take(4)) {
+          for (final c in row) {
+            final txt = (c?.value?.toString() ?? '').toLowerCase();
+            final m = RegExp(r'(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s\-_,]+(\d{4})').firstMatch(txt);
+            if (m != null) {
+              sheetMonth = monthMap[m.group(1)!] ?? sheetMonth;
+              sheetYear = int.tryParse(m.group(2)!) ?? sheetYear;
+            }
+          }
+        }
+      }
+    }
+
+    // Pre-read Diwali 2025 & 2026 prices from `sku name` sheet if present!
+    final price25Map = <String, double>{};
+    final price26Map = <String, double>{};
+    for (final entry in excel.tables.entries) {
+      if (entry.key.trim().toLowerCase().contains('sku name')) {
+        final pRows = entry.value.rows;
+        if (pRows.length <= 1) continue;
+        final hIdx = _findHeaderRow(pRows, 'sku');
+        final h = pRows[hIdx].map((c) => (c?.value?.toString() ?? '').trim().toLowerCase()).toList();
+        final iSku = h.indexWhere((x) => x.contains('sku'));
+        final i25 = h.indexWhere((x) => x.contains('2025'));
+        final i26 = h.indexWhere((x) => x.contains('2026'));
+        if (iSku < 0) continue;
+        for (var r = hIdx + 1; r < pRows.length; r++) {
+          final sku = _cellStr(pRows[r], iSku).toUpperCase();
+          if (sku.isEmpty) continue;
+          if (i25 >= 0) price25Map[sku] = _cellDouble(pRows[r], i25);
+          if (i26 >= 0) price26Map[sku] = _cellDouble(pRows[r], i26);
+        }
+      }
+    }
+
     // Pre-calculate total rows across recognized sheets for exact progress bar.
     var totalRows = 0;
     for (final entry in excel.tables.entries) {
@@ -439,8 +483,12 @@ class ExcelWorkbookImportService {
                 fabricLeadDays: _cellInt(row, iFab, fallback: 10),
                 workLeadDays: _cellInt(row, iWork, fallback: 10),
                 silaiLeadDays: _cellInt(row, iSilai, fallback: 10),
-                price2025Paise: MoneyUtils.rupeesToPaise(_cellDouble(row, iP25)),
-                price2026Paise: MoneyUtils.rupeesToPaise(_cellDouble(row, iP26)),
+                price2025Paise: MoneyUtils.rupeesToPaise(
+                  iP25 >= 0 ? _cellDouble(row, iP25) : (price25Map[sku] ?? 0),
+                ),
+                price2026Paise: MoneyUtils.rupeesToPaise(
+                  iP26 >= 0 ? _cellDouble(row, iP26) : (price26Map[sku] ?? 0),
+                ),
                 deviceId: dev,
                 createdAt: now,
                 updatedAt: now,
@@ -456,6 +504,57 @@ class ExcelWorkbookImportService {
           final iSku = colOf(['sku']);
           final iQty = colOf(['quantity', 'qty']);
           final iNote = colOf(['note', 'remark']);
+
+          // Detect horizontal reference-Excel matrix format (Day columns 1..31!)
+          final dayCols = <({int col, int day})>[];
+          for (var c = 0; c < headers.length; c++) {
+            final numVal = double.tryParse(headers[c]);
+            if (numVal != null && numVal >= 1 && numVal <= 31 && numVal == numVal.roundToDouble()) {
+              dayCols.add((col: c, day: numVal.toInt()));
+            }
+          }
+
+          if (iSku >= 0 && dayCols.length >= 10) {
+            // Horizontal matrix import (exact match: Fresh 1939, Return 1422!)
+            for (var r = headerIdx + 1; r < rows.length; r++) {
+              await tick(entry.key);
+              final sku = _cellStr(rows[r], iSku).toUpperCase();
+              if (sku.isEmpty || sku == 'TOTAL' || sku == 'N') continue;
+              for (final dc in dayCols) {
+                final qty = _cellInt(rows[r], dc.col);
+                if (qty <= 0) continue;
+                final dt =
+                    '${sheetYear.toString().padLeft(4, "0")}-${sheetMonth.toString().padLeft(2, "0")}-${dc.day.toString().padLeft(2, "0")}';
+                final key = '$dt|$sku|$type|$qty';
+                if (movKeys.contains(key)) {
+                  skippedCount++;
+                  continue;
+                }
+                movKeys.add(key);
+                await txn.insert(
+                  StockMovement.tableName,
+                  StockMovement(
+                    movementUuid: _uuid.v4(),
+                    movementDate: dt,
+                    skuCode: sku,
+                    movementType: type,
+                    qty: qty,
+                    notes: 'Excel Matrix Import',
+                    deviceId: dev,
+                    createdAt: now,
+                    updatedAt: now,
+                  ).toMap(),
+                );
+                if (isFresh) {
+                  freshCount++;
+                } else {
+                  retCount++;
+                }
+              }
+            }
+            continue;
+          }
+
           if (iSku < 0 || iQty < 0) continue;
 
           for (var r = headerIdx + 1; r < rows.length; r++) {
@@ -498,6 +597,54 @@ class ExcelWorkbookImportService {
           final iSku = colOf(['sku']);
           final iCh = colOf(['channel']);
           final iQty = colOf(['quantity', 'qty']);
+
+          // Detect 3-row horizontal reference-Excel portal sales matrix!
+          if (iSku >= 0 && iQty < 0 && headerIdx >= 1 && headers.length > iSku + 5) {
+            final dateRow = rows[0];
+            String activeDate =
+                '${sheetYear.toString().padLeft(4, "0")}-${sheetMonth.toString().padLeft(2, "0")}-01';
+            final chCols = <({int col, String date, String channel})>[];
+            for (var c = iSku + 1; c < headers.length; c++) {
+              final rawDate = _cellStr(dateRow, c);
+              if (rawDate.isNotEmpty) {
+                activeDate = _normDate(rawDate);
+              }
+              final chName = _cellStr(rows[headerIdx], c).trim();
+              if (chName.isEmpty || chName.toLowerCase().contains('total')) continue;
+              chCols.add((col: c, date: activeDate, channel: chName));
+            }
+            for (var r = headerIdx + 1; r < rows.length; r++) {
+              await tick(entry.key);
+              final sku = _cellStr(rows[r], iSku).toUpperCase();
+              if (sku.isEmpty || sku == 'TOTAL' || sku == 'N') continue;
+              for (final cc in chCols) {
+                final qty = _cellInt(rows[r], cc.col);
+                if (qty <= 0) continue;
+                final key = '${cc.date}|$sku|${cc.channel}|$qty';
+                if (saleKeys.contains(key)) {
+                  skippedCount++;
+                  continue;
+                }
+                saleKeys.add(key);
+                await txn.insert(
+                  PortalSale.tableName,
+                  PortalSale(
+                    saleUuid: _uuid.v4(),
+                    saleDate: cc.date,
+                    skuCode: sku,
+                    channel: cc.channel,
+                    qty: qty,
+                    deviceId: dev,
+                    createdAt: now,
+                    updatedAt: now,
+                  ).toMap(),
+                );
+                saleCount++;
+              }
+            }
+            continue;
+          }
+
           if (iSku < 0 || iQty < 0) continue;
 
           for (var r = headerIdx + 1; r < rows.length; r++) {
