@@ -1,0 +1,431 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+
+import '../../core/config/google_drive_config.dart';
+import '../../core/theme/theme.dart';
+import '../../core/utils/device_info_utils.dart';
+import '../../services/drive/google_drive_auth_service.dart';
+import '../../services/drive/google_drive_service.dart';
+import '../../services/security/audit_log_service.dart';
+import '../widgets/widgets.dart';
+
+/// Secret Owner / Developer Console — accessible ONLY via the hidden 7-tap door
+/// in Help screen + device-local Owner Dev PIN.
+class DeveloperAuditScreen extends StatefulWidget {
+  const DeveloperAuditScreen({super.key});
+
+  @override
+  State<DeveloperAuditScreen> createState() => _DeveloperAuditScreenState();
+}
+
+class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
+  final _operatorCtrl = TextEditingController();
+  final _newPinCtrl = TextEditingController();
+
+  bool _loading = true;
+  bool _driveLoading = false;
+  String _actionFilter = 'ALL';
+  List<AuditLogEntry> _logs = [];
+  List<Map<String, Object?>> _mergeLogs = [];
+  List<Map<String, Object?>> _conflictLogs = [];
+  StorageStats? _stats;
+  List<String> _driveSummary = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _operatorCtrl.dispose();
+    _newPinCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final op = await AuditLogService.instance.getActiveOperator();
+    final logs = await AuditLogService.instance.getRecentLogs();
+    final merges = await AuditLogService.instance.getMergeLogs();
+    final conflicts = await AuditLogService.instance.getConflictLogs();
+    final stats = await AuditLogService.instance.getStorageStats();
+    if (!mounted) return;
+    setState(() {
+      _operatorCtrl.text = op;
+      _logs = logs;
+      _mergeLogs = merges;
+      _conflictLogs = conflicts;
+      _stats = stats;
+      _loading = false;
+    });
+  }
+
+  Future<void> _inspectDriveFiles() async {
+    setState(() => _driveLoading = true);
+    try {
+      final signedIn = await GoogleDriveAuthService.instance.isSignedIn();
+      if (!signedIn) {
+        if (mounted) {
+          AppSnackbar.warning(context, 'Google Drive abhi connected nahi hai.');
+        }
+        return;
+      }
+      final lines = <String>[];
+      final now = DateTime.now();
+      final mm = now.month.toString().padLeft(2, '0');
+      final folders = <String, List<String>>{
+        'Daily (${now.year}/$mm)': [GoogleDriveConfig.dailyFolder, '${now.year}', mm],
+        'Weekly (${now.year})': [GoogleDriveConfig.weeklyFolder, '${now.year}'],
+        'Monthly (${now.year})': [GoogleDriveConfig.monthlyFolder, '${now.year}'],
+        'Yearly': [GoogleDriveConfig.yearlyFolder],
+      };
+      for (final entry in folders.entries) {
+        final files = await GoogleDriveService.instance.listFilesInPath(entry.value);
+        lines.add('${entry.key}: ${files.length} file(s)');
+        for (final f in files.take(5)) {
+          final sz = int.tryParse(f.size ?? '') ?? 0;
+          lines.add('   • ${f.name} (${_fmtBytes(sz)})');
+        }
+      }
+      final devices = await GoogleDriveService.instance.listDeviceSyncFolders();
+      lines.add('DeviceSync Folders: ${devices.isEmpty ? "None yet" : devices.join(", ")}');
+      if (mounted) setState(() => _driveSummary = lines);
+    } catch (e) {
+      if (mounted) AppSnackbar.error(context, 'Drive check error: $e');
+    } finally {
+      if (mounted) setState(() => _driveLoading = false);
+    }
+  }
+
+  String _fmtBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  String _fmtIso(String iso) {
+    final dt = DateTime.tryParse(iso)?.toLocal();
+    if (dt == null) return iso;
+    return DateFormat('dd MMM, hh:mm a').format(dt);
+  }
+
+  AppStatusTone _actionTone(String action) {
+    return switch (action.toUpperCase()) {
+      'CREATE' || 'INSERT' => AppStatusTone.success,
+      'UPDATE' || 'EDIT' => AppStatusTone.info,
+      'DELETE' => AppStatusTone.danger,
+      'BACKUP' || 'SYNC' => AppStatusTone.warning,
+      _ => AppStatusTone.neutral,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final visibleLogs = _actionFilter == 'ALL'
+        ? _logs
+        : _logs.where((l) => l.action.toUpperCase() == _actionFilter).toList();
+
+    // Operator activity counts
+    final byUser = <String, int>{};
+    for (final l in _logs) {
+      final key = '${l.userName} (${l.deviceId})';
+      byUser[key] = (byUser[key] ?? 0) + 1;
+    }
+
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Row(
+            children: [
+              Icon(Icons.admin_panel_settings_outlined, size: 20),
+              SizedBox(width: 8),
+              Text('Developer Audit & Drive Console'),
+            ],
+          ),
+          actions: [
+            IconButton(
+              tooltip: 'Refresh',
+              icon: const Icon(Icons.refresh),
+              onPressed: _load,
+            ),
+          ],
+          bottom: const TabBar(
+            labelColor: Colors.white,
+            unselectedLabelColor: Color(0xFFCBD5E1),
+            indicatorColor: Colors.white,
+            tabs: [
+              Tab(icon: Icon(Icons.history_outlined), text: 'Audit Log'),
+              Tab(icon: Icon(Icons.cloud_outlined), text: 'Drive & Storage'),
+              Tab(icon: Icon(Icons.badge_outlined), text: 'Operators & PIN'),
+            ],
+          ),
+        ),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : TabBarView(
+                children: [
+                  // --- TAB 1: AUDIT LOG ---
+                  AppPageContainer(
+                    title: 'User Activity Audit Trail',
+                    subtitle: 'Kis user ne kab Add / Edit / Delete / Backup / Sync kiya',
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: ['ALL', 'CREATE', 'UPDATE', 'DELETE', 'BACKUP', 'SYNC'].map((f) {
+                          return ChoiceChip(
+                            label: Text(f),
+                            selected: _actionFilter == f,
+                            onSelected: (_) => setState(() => _actionFilter = f),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      if (visibleLogs.isEmpty)
+                        const AppEmptyState(
+                          icon: Icons.history_outlined,
+                          title: 'No Audit Events Yet',
+                          message:
+                              'New Create, Update, Delete, Backup & Sync actions will appear here automatically.',
+                        )
+                      else
+                        AppDataTable(
+                          columnSpacing: 14,
+                          columns: const ['Time', 'User', 'Device', 'Action', 'Table', 'Summary'],
+                          rows: visibleLogs
+                              .map((l) => [
+                                    Text(_fmtIso(l.createdAt), style: const TextStyle(fontSize: 11.5)),
+                                    Text(l.userName, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                    Text(l.deviceId),
+                                    AppStatusBadge(label: l.action, tone: _actionTone(l.action)),
+                                    Text(l.tableName),
+                                    Text(l.summary, softWrap: true),
+                                  ])
+                              .toList(),
+                        ),
+                      const SizedBox(height: AppSpacing.lg),
+                      AppSectionCard(
+                        title: 'Archive & Merge History (${_mergeLogs.length})',
+                        icon: Icons.archive_outlined,
+                        child: _mergeLogs.isEmpty
+                            ? const Text('No archives created yet.')
+                            : AppDataTable(
+                                enableSearch: false,
+                                columns: const ['Tier', 'Period', 'Records', 'Status', 'Created'],
+                                rows: _mergeLogs
+                                    .map((m) => [
+                                          Text('${m['merge_tier']}'),
+                                          Text('${m['period_key']}'),
+                                          Text('${m['record_count']}'),
+                                          AppStatusBadge(
+                                            label: '${m['status']}',
+                                            tone: m['status'] == 'uploaded'
+                                                ? AppStatusTone.success
+                                                : AppStatusTone.warning,
+                                          ),
+                                          Text(_fmtIso('${m['created_at'] ?? ""}')),
+                                        ])
+                                    .toList(),
+                              ),
+                      ),
+                      if (_conflictLogs.isNotEmpty) ...[
+                        const SizedBox(height: AppSpacing.lg),
+                        AppSectionCard(
+                          title: 'Sync Conflict Archive (${_conflictLogs.length})',
+                          icon: Icons.warning_amber_outlined,
+                          child: AppDataTable(
+                            enableSearch: false,
+                            columns: const ['Table', 'Winner Device', 'Loser Device', 'Detected'],
+                            rows: _conflictLogs
+                                .map((c) => [
+                                      Text('${c['table_name']}'),
+                                      Text('${c['winner_device_id']}'),
+                                      Text('${c['loser_device_id']}'),
+                                      Text(_fmtIso('${c['detected_at'] ?? ""}')),
+                                    ])
+                                .toList(),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+
+                  // --- TAB 2: DRIVE & STORAGE ---
+                  AppPageContainer(
+                    title: 'Google Drive Structure & Storage',
+                    subtitle: '4-Tier clean folder layout + live local & cloud storage inspector',
+                    children: [
+                      if (_stats != null)
+                        ResponsiveGrid(
+                          minItemWidth: 200,
+                          maxColumns: 3,
+                          children: [
+                            SummaryCard(
+                              title: 'Live SQLite DB',
+                              value: _fmtBytes(_stats!.liveDbBytes),
+                              subtitle: 'Device: ${DeviceInfoUtils.deviceId}',
+                              accentColor: AppColors.info,
+                              icon: Icons.storage_outlined,
+                            ),
+                            SummaryCard(
+                              title: 'Local Safe Backups',
+                              value: _fmtBytes(_stats!.externalBackupBytes),
+                              subtitle: '${_stats!.externalBackupFileCount} files in OM_MAVTAR_Backups',
+                              accentColor: AppColors.profit,
+                              icon: Icons.folder_copy_outlined,
+                            ),
+                            SummaryCard(
+                              title: 'Total Audit Events',
+                              value: '${_logs.length}',
+                              subtitle: 'Conflicts: ${_conflictLogs.length} • Archives: ${_mergeLogs.length}',
+                              accentColor: AppColors.warning,
+                              icon: Icons.shield_outlined,
+                            ),
+                          ],
+                        ),
+                      const SizedBox(height: AppSpacing.lg),
+                      AppSectionCard(
+                        title: 'Google Drive 4-Tier Folder Structure',
+                        icon: Icons.account_tree_outlined,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SelectableText(
+                              'EmbroideryProductionBackups/\n'
+                              '├── Daily/YYYY/MM/daily_YYYY-MM-DD.db     (1 file per day, in-place upsert)\n'
+                              '├── Weekly/YYYY/weekly_YYYY-Www.db        (1 file per week)\n'
+                              '├── Monthly/YYYY/monthly_YYYY-MM.db       (1 file per month)\n'
+                              '├── Yearly/yearly_FYxxxx-xx.db            (1 file per year)\n'
+                              '└── DeviceSync/<DEVICE_ID>/...            (multi-device notifications)',
+                              style: TextStyle(fontFamily: 'monospace', fontSize: 12.5, height: 1.6),
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                            AppPrimaryButton(
+                              label: 'Inspect Live Google Drive Files',
+                              icon: Icons.cloud_sync_outlined,
+                              isLoading: _driveLoading,
+                              onPressed: _driveLoading ? null : _inspectDriveFiles,
+                            ),
+                            if (_driveSummary.isNotEmpty) ...[
+                              const SizedBox(height: AppSpacing.md),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainerHighest
+                                      .withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: SelectableText(
+                                  _driveSummary.join('\n'),
+                                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.5),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      if (_stats != null) ...[
+                        const SizedBox(height: AppSpacing.lg),
+                        AppSectionCard(
+                          title: 'Live Database Row Counts',
+                          icon: Icons.table_rows_outlined,
+                          child: Column(
+                            children: _stats!.tableRowCounts.entries
+                                .map((e) => AppStatRow(label: e.key, value: '${e.value} rows'))
+                                .toList(),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+
+                  // --- TAB 3: OPERATORS & SECRET PIN ---
+                  AppPageContainer(
+                    title: 'Operators & Secret Console Security',
+                    subtitle: 'Identify who edits data on this device & manage your Owner Dev PIN',
+                    children: [
+                      AppSectionCard(
+                        title: 'Active Operator Identity (This Device)',
+                        icon: Icons.person_outline,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            AppTextField(
+                              label: 'Operator / Staff Name',
+                              hint: 'e.g. Manav, Staff-1, Factory-PC',
+                              controller: _operatorCtrl,
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                            AppPrimaryButton(
+                              label: 'Save Operator Name',
+                              icon: Icons.save_outlined,
+                              onPressed: () async {
+                                final name = _operatorCtrl.text.trim();
+                                if (name.isEmpty) return;
+                                await AuditLogService.instance.setActiveOperator(name);
+                                if (mounted) {
+                                  AppSnackbar.success(context, 'Operator set to "$name"!');
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (byUser.isNotEmpty) ...[
+                        const SizedBox(height: AppSpacing.lg),
+                        AppSectionCard(
+                          title: 'Activity Summary by User / Device',
+                          icon: Icons.groups_outlined,
+                          child: Column(
+                            children: byUser.entries
+                                .map((e) => AppStatRow(label: e.key, value: '${e.value} actions'))
+                                .toList(),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: AppSpacing.lg),
+                      AppSectionCard(
+                        title: 'Change Owner Dev Console PIN',
+                        subtitle: 'Stored as salted SHA-256 hash on THIS device only',
+                        icon: Icons.key_outlined,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            AppTextField(
+                              label: 'New Owner Dev PIN (4–8 digits)',
+                              controller: _newPinCtrl,
+                              obscureText: true,
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                            AppPrimaryButton(
+                              label: 'Update Owner PIN',
+                              icon: Icons.lock_reset,
+                              onPressed: () async {
+                                final pin = _newPinCtrl.text.trim();
+                                if (pin.length < 4) {
+                                  AppSnackbar.warning(context, 'PIN must be at least 4 digits.');
+                                  return;
+                                }
+                                await AuditLogService.instance.setOwnerPin(pin);
+                                _newPinCtrl.clear();
+                                if (mounted) {
+                                  AppSnackbar.success(context, 'Owner Dev PIN updated!');
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}

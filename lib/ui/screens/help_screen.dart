@@ -1,12 +1,87 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
+import '../../services/security/audit_log_service.dart';
 import '../widgets/widgets.dart';
+import 'developer_audit_screen.dart';
 
 /// Clean, easy-to-read Help & Excel Guide screen.
 /// Explains step-by-step how all 10 Excel sheets, formulas, colors & tabs work.
-class HelpScreen extends StatelessWidget {
+/// (Contains an invisible owner-only 7-tap door with salted SHA-256 PIN gate.)
+class HelpScreen extends StatefulWidget {
   const HelpScreen({super.key});
+
+  @override
+  State<HelpScreen> createState() => _HelpScreenState();
+}
+
+class _HelpScreenState extends State<HelpScreen> {
+  int _secretTapCount = 0;
+  DateTime? _lastSecretTap;
+
+  void _handleSecretTap() {
+    final now = DateTime.now();
+    if (_lastSecretTap == null || now.difference(_lastSecretTap!).inSeconds > 3) {
+      _secretTapCount = 1;
+    } else {
+      _secretTapCount++;
+    }
+    _lastSecretTap = now;
+    if (_secretTapCount >= 7) {
+      _secretTapCount = 0;
+      _openOwnerGateDialog();
+    }
+  }
+
+  Future<void> _openOwnerGateDialog() async {
+    final hasPin = await AuditLogService.instance.hasOwnerPin();
+    if (!mounted) return;
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(hasPin ? 'Owner Access' : 'Setup Secret Owner PIN'),
+        content: SizedBox(
+          width: 340,
+          child: AppTextField(
+            label: hasPin ? 'Enter Owner PIN' : 'Create 4–8 digit Owner PIN',
+            controller: ctrl,
+            obscureText: true,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final pin = ctrl.text.trim();
+              if (!hasPin) {
+                if (pin.length < 4) return;
+                await AuditLogService.instance.setOwnerPin(pin);
+                if (ctx.mounted) Navigator.of(ctx).pop(true);
+              } else {
+                final valid = await AuditLogService.instance.verifyOwnerPin(pin);
+                if (valid && ctx.mounted) {
+                  Navigator.of(ctx).pop(true);
+                } else if (ctx.mounted) {
+                  AppSnackbar.error(ctx, 'Invalid PIN.');
+                }
+              }
+            },
+            child: Text(hasPin ? 'Unlock' : 'Save & Open'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (ok == true && mounted) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const DeveloperAuditScreen()),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -14,12 +89,16 @@ class HelpScreen extends StatelessWidget {
       title: 'Help & Excel Guide',
       subtitle: 'Kaunsa Excel sheet is app mein kaha aur kaise use hota hai — simple guide',
       children: [
-        const AppInfoBanner(
-          title: 'Daily Kaam Ka Simple Rule (User Sirf Entry Karein!)',
-          message:
-              'Aapko koi formula lagane ki zaroorat nahi hai. Sirf Inward, Sales, Silai Lot, ya EMB Received enter karein — Stock Master, Reorder (P req.), Age, aur Valuation apne aap calculate ho jaayenge.',
-          tone: AppStatusTone.info,
-          icon: Icons.lightbulb_outline,
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _handleSecretTap,
+          child: const AppInfoBanner(
+            title: 'Daily Kaam Ka Simple Rule (User Sirf Entry Karein!)',
+            message:
+                'Aapko koi formula lagane ki zaroorat nahi hai. Sirf Inward, Sales, Silai Lot, ya EMB Received enter karein — Stock Master, Reorder (P req.), Age, aur Valuation apne aap calculate ho jaayenge.',
+            tone: AppStatusTone.info,
+            icon: Icons.lightbulb_outline,
+          ),
         ),
         const SizedBox(height: AppSpacing.lg),
         const AppSectionCard(

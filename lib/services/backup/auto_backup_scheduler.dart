@@ -8,6 +8,7 @@ import '../../core/constants/db_constants.dart';
 import '../../core/utils/date_utils.dart';
 import '../../data/database/app_database.dart';
 import '../drive/google_drive_auth_service.dart';
+import '../security/audit_log_service.dart';
 import 'backup_service.dart';
 import 'merge_engine.dart';
 
@@ -415,6 +416,12 @@ class AutoBackupScheduler {
         signedIn ? 'Cloud Backup Complete' : 'Local Backup Complete',
         okMsg,
         isSuccess: true,
+      );
+      await AuditLogService.instance.log(
+        action: 'BACKUP',
+        table: 'backups',
+        recordId: nowIso,
+        summary: '$reason — $okMsg',
       );
       return true;
     } catch (e) {

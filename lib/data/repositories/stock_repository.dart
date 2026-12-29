@@ -5,6 +5,7 @@ import '../../core/utils/date_utils.dart';
 import '../../core/utils/device_info_utils.dart';
 import '../../core/utils/inventory_formulas.dart';
 import '../../core/utils/money_utils.dart';
+import '../../services/security/audit_log_service.dart';
 import '../database/app_database.dart';
 import '../models/models.dart';
 
@@ -696,6 +697,12 @@ class StockRepository {
       where: '$idColumn = ?',
       whereArgs: [idValue],
     );
+    await AuditLogService.instance.log(
+      action: 'DELETE',
+      table: table,
+      recordId: idValue,
+      summary: 'Soft-deleted record (moved to Trash)',
+    );
   }
 
   Future<void> restoreRecord({
@@ -713,6 +720,12 @@ class StockRepository {
       },
       where: '$idColumn = ?',
       whereArgs: [idValue],
+    );
+    await AuditLogService.instance.log(
+      action: 'RESTORE',
+      table: table,
+      recordId: idValue,
+      summary: 'Restored record from Trash',
     );
   }
 
