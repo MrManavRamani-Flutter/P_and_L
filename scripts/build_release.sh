@@ -73,6 +73,9 @@ build_macos() {
 
 build_android() {
   echo "▶ Building Android APK Release..."
+  if [[ -f "$HOME/.android/debug.keystore" ]]; then
+    echo "✓ Using local Android debug keystore (ensure its SHA-1 matches Google Cloud Console)"
+  fi
   flutter build apk --release
   cp "build/app/outputs/flutter-apk/app-release.apk" "$OUT_DIR/OM_MAVTAR_Stock_Android.apk"
   echo "✓ Android APK ready: $OUT_DIR/OM_MAVTAR_Stock_Android.apk"

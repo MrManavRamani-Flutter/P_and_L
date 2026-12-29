@@ -180,5 +180,45 @@ class GoogleDriveService {
     if (await finalFile.exists()) await finalFile.delete();
     return tmpFile.rename(destinationPath);
   }
+
+  /// Moves old backup files inside `EmbroideryProductionBackups/` to Google Drive
+  /// **Trash** (recoverable for 30 days — never permanently destroyed!) and
+  /// re-creates the clean 4-tier folder structure ready for a fresh start.
+  Future<int> trashAllAndReinitFolders() async {
+    final api = await _api(interactive: false);
+    final rootId = await ensureFolder(GoogleDriveConfig.rootFolderName);
+
+    Future<int> trashChildren(String folderId) async {
+      int count = 0;
+      final res = await api.files.list(
+        q: "'$folderId' in parents and trashed = false",
+        pageSize: 100,
+        $fields: 'files(id, name, mimeType)',
+      );
+      for (final f in res.files ?? <drive.File>[]) {
+        if (f.id == null) continue;
+        if (f.mimeType == _folderMime) {
+          count += await trashChildren(f.id!);
+        }
+        await api.files.update(drive.File()..trashed = true, f.id!);
+        count++;
+      }
+      return count;
+    }
+
+    final trashedCount = await trashChildren(rootId);
+
+    // Re-create clean 4-tier folder structure
+    final now = DateTime.now();
+    final mm = now.month.toString().padLeft(2, '0');
+    await ensureBackupPath([GoogleDriveConfig.dailyFolder, '${now.year}', mm]);
+    await ensureBackupPath([GoogleDriveConfig.weeklyFolder, '${now.year}']);
+    await ensureBackupPath([GoogleDriveConfig.monthlyFolder, '${now.year}']);
+    await ensureBackupPath([GoogleDriveConfig.yearlyFolder]);
+    await ensureBackupPath([GoogleDriveConfig.deviceSyncFolder]);
+    await ensureBackupPath([GoogleDriveConfig.logsFolder]);
+
+    return trashedCount;
+  }
 }
 

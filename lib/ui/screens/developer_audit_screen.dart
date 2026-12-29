@@ -565,11 +565,70 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
                               ),
                               const SizedBox(height: AppSpacing.sm),
                             ],
-                            AppPrimaryButton(
-                              label: 'Inspect Live Google Drive Files',
-                              icon: Icons.cloud_sync_outlined,
-                              isLoading: _driveLoading,
-                              onPressed: _driveLoading ? null : _inspectDriveFiles,
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                AppPrimaryButton(
+                                  label: 'Inspect Live Google Drive Files',
+                                  icon: Icons.cloud_sync_outlined,
+                                  isLoading: _driveLoading,
+                                  onPressed: _driveLoading ? null : _inspectDriveFiles,
+                                ),
+                                AppDangerButton(
+                                  label: 'Fresh Init Google Drive (Move Old to Trash)',
+                                  icon: Icons.cleaning_services_outlined,
+                                  onPressed: _driveLoading
+                                      ? null
+                                      : () async {
+                                          final ok = await AppConfirmDialog.show(
+                                            context,
+                                            title: 'Fresh Init Google Drive?',
+                                            message:
+                                                'Purani test backup files Google Drive Trash mein move ho jayengi (30 din recoverable). Phir clean Daily/Weekly/Monthly/Yearly folders recreate honge aur fresh data sync hoga.',
+                                            confirmLabel: 'Move Old to Trash & Re-Init',
+                                            destructive: true,
+                                          );
+                                          if (!ok) return;
+                                          setState(() {
+                                            _driveLoading = true;
+                                            _driveProgress = 0.2;
+                                            _driveProgressLabel = 'Moving old Drive backups to Trash...';
+                                          });
+                                          try {
+                                            final n = await GoogleDriveService.instance
+                                                .trashAllAndReinitFolders();
+                                            await AuditLogService.instance
+                                                .syncUsersDirectoryWithDrive();
+                                            await AuditLogService.instance.log(
+                                              action: 'BACKUP',
+                                              table: 'google_drive',
+                                              recordId: 'reinit',
+                                              summary:
+                                                  'Fresh Init complete — $n old item(s) moved to Drive Trash',
+                                            );
+                                            if (mounted) {
+                                              setState(() {
+                                                _driveReports = [];
+                                                _driveProgress = 1.0;
+                                                _driveProgressLabel =
+                                                    'Fresh Init Complete! ($n old items moved to Drive Trash)';
+                                              });
+                                              AppSnackbar.success(
+                                                context,
+                                                'Google Drive fresh-initialized ($n old items in Trash)!',
+                                              );
+                                            }
+                                          } catch (e) {
+                                            if (mounted) {
+                                              AppSnackbar.error(context, 'Fresh Init failed: $e');
+                                            }
+                                          } finally {
+                                            if (mounted) setState(() => _driveLoading = false);
+                                          }
+                                        },
+                                ),
+                              ],
                             ),
                             if (_driveReports.isNotEmpty) ...[
                               const SizedBox(height: AppSpacing.md),
