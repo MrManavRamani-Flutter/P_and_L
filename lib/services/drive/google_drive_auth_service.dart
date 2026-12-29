@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:googleapis_auth/auth_io.dart';
 import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config/google_drive_config.dart';
@@ -19,16 +22,65 @@ class GoogleDriveAuthService {
   GoogleDriveAuthService._();
   static final GoogleDriveAuthService instance = GoogleDriveAuthService._();
 
-  final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
+  final FlutterSecureStorage _secureStorage = const FlutterSecureStorage(
+    mOptions: MacOsOptions(useDataProtectionKeyChain: false),
+  );
   final GoogleSignIn _mobileGoogleSignIn = GoogleSignIn(
     scopes: GoogleDriveConfig.scopes,
   );
 
   AutoRefreshingAuthClient? _desktopClient;
 
+  Future<File> _tokenFallbackFile() async {
+    final dir = await getApplicationSupportDirectory();
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return File(p.join(dir.path, 'gdrive_token_local.json'));
+  }
+
+  Future<String?> _readDesktopToken() async {
+    try {
+      final raw = await _secureStorage.read(key: GoogleDriveConfig.tokenStorageKey);
+      if (raw != null && raw.isNotEmpty) return raw;
+    } catch (_) {
+      // Fallback for ad-hoc signed macOS builds where Keychain returns -34018.
+    }
+    try {
+      final f = await _tokenFallbackFile();
+      if (await f.exists()) {
+        final content = await f.readAsString();
+        if (content.trim().isNotEmpty) return content;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _writeDesktopToken(String value) async {
+    var savedSecurely = false;
+    try {
+      await _secureStorage.write(key: GoogleDriveConfig.tokenStorageKey, value: value);
+      savedSecurely = true;
+    } catch (_) {
+      // Fallback for ad-hoc signed macOS builds where Keychain returns -34018.
+    }
+    if (!savedSecurely) {
+      final f = await _tokenFallbackFile();
+      await f.writeAsString(value, flush: true);
+    }
+  }
+
+  Future<void> _deleteDesktopToken() async {
+    try {
+      await _secureStorage.delete(key: GoogleDriveConfig.tokenStorageKey);
+    } catch (_) {}
+    try {
+      final f = await _tokenFallbackFile();
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
   Future<bool> isSignedIn() async {
     if (DeviceInfoUtils.isDesktop) {
-      final raw = await _secureStorage.read(key: GoogleDriveConfig.tokenStorageKey);
+      final raw = await _readDesktopToken();
       return raw != null && raw.isNotEmpty;
     }
     return _mobileGoogleSignIn.isSignedIn();
@@ -57,9 +109,7 @@ class GoogleDriveAuthService {
       GoogleDriveConfig.desktopClientSecret,
     );
 
-    final savedJson = await _secureStorage.read(
-      key: GoogleDriveConfig.tokenStorageKey,
-    );
+    final savedJson = await _readDesktopToken();
 
     if (savedJson != null && savedJson.isNotEmpty) {
       final map = jsonDecode(savedJson) as Map<String, dynamic>;
@@ -97,10 +147,7 @@ class GoogleDriveAuthService {
   }
 
   Future<void> _persistDesktopCredentials(AccessCredentials creds) async {
-    await _secureStorage.write(
-      key: GoogleDriveConfig.tokenStorageKey,
-      value: jsonEncode(creds.toJson()),
-    );
+    await _writeDesktopToken(jsonEncode(creds.toJson()));
   }
 
   Future<http.Client> _getMobileClient({required bool interactive}) async {
@@ -119,7 +166,7 @@ class GoogleDriveAuthService {
     if (DeviceInfoUtils.isDesktop) {
       _desktopClient?.close();
       _desktopClient = null;
-      await _secureStorage.delete(key: GoogleDriveConfig.tokenStorageKey);
+      await _deleteDesktopToken();
     } else {
       await _mobileGoogleSignIn.signOut();
     }

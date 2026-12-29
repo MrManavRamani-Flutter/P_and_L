@@ -20,7 +20,9 @@ class AppLockService {
   AppLockService._();
   static final AppLockService instance = AppLockService._();
 
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final FlutterSecureStorage _storage = const FlutterSecureStorage(
+    mOptions: MacOsOptions(useDataProtectionKeyChain: false),
+  );
 
   static const String _kEnabled = 'app_lock_enabled_v1';
   static const String _kSalt = 'app_lock_salt_v1';
