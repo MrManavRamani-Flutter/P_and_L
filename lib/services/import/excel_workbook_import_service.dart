@@ -646,16 +646,42 @@ class ExcelWorkbookImportService {
           // Detect 3-row horizontal reference-Excel portal sales matrix!
           if (iSku >= 0 && iQty < 0 && headerIdx >= 1 && headers.length > iSku + 5) {
             final dateRow = rows[0];
+            var dayBlockIndex = 0;
             String activeDate =
                 '${sheetYear.toString().padLeft(4, "0")}-${sheetMonth.toString().padLeft(2, "0")}-01';
             final chCols = <({int col, String date, String channel})>[];
             for (var c = iSku + 1; c < headers.length; c++) {
-              final rawDate = _cellStr(dateRow, c);
-              if (rawDate.isNotEmpty) {
-                activeDate = _normDate(rawDate);
+              final cellVal = c < dateRow.length ? dateRow[c]?.value : null;
+              if (cellVal is DateCellValue) {
+                activeDate =
+                    '${cellVal.year.toString().padLeft(4, "0")}-${cellVal.month.toString().padLeft(2, "0")}-${cellVal.day.toString().padLeft(2, "0")}';
+              } else if (cellVal is DateTimeCellValue) {
+                activeDate =
+                    '${cellVal.year.toString().padLeft(4, "0")}-${cellVal.month.toString().padLeft(2, "0")}-${cellVal.day.toString().padLeft(2, "0")}';
+              } else {
+                final rawDate = _cellStr(dateRow, c);
+                if (rawDate.isNotEmpty) {
+                  final parsed = DateTime.tryParse(rawDate);
+                  if (parsed != null) {
+                    activeDate = AppDateUtils.toIsoDate(parsed);
+                  } else {
+                    final mIso = RegExp(r'(\d{4}-\d{2}-\d{2})').firstMatch(rawDate);
+                    if (mIso != null) activeDate = mIso.group(1)!;
+                  }
+                }
               }
               final chName = _cellStr(rows[headerIdx], c).trim();
-              if (chName.isEmpty || chName.toLowerCase().contains('total')) continue;
+              if (chName.isEmpty) continue;
+              if (chName.toLowerCase().contains('total')) {
+                // Advance fallback date to next day block after each "total sales" column!
+                dayBlockIndex++;
+                final nextDay = dayBlockIndex + 1;
+                if (nextDay <= 31 && (c + 1 >= dateRow.length || _cellStr(dateRow, c + 1).isEmpty)) {
+                  activeDate =
+                      '${sheetYear.toString().padLeft(4, "0")}-${sheetMonth.toString().padLeft(2, "0")}-${nextDay.toString().padLeft(2, "0")}';
+                }
+                continue;
+              }
               chCols.add((col: c, date: activeDate, channel: chName));
             }
             for (var r = headerIdx + 1; r < rows.length; r++) {
