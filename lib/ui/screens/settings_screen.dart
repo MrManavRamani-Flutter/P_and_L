@@ -1,13 +1,19 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:googleapis/drive/v3.dart' as drive;
+import 'package:intl/intl.dart';
 
+import '../../core/config/google_drive_config.dart';
 import '../../core/theme/theme.dart';
 import '../../data/database/app_database.dart';
 import '../../services/backup/backup_service.dart';
+import '../../services/backup/restore_service.dart';
 import '../../services/branding/app_branding_service.dart';
 import '../../services/branding/app_preferences_service.dart';
 import '../../services/branding/app_theme_service.dart';
+import '../../services/drive/google_drive_auth_service.dart';
+import '../../services/drive/google_drive_service.dart';
 import '../../services/import/excel_workbook_import_service.dart';
 import '../../services/security/app_lock_service.dart';
 import '../widgets/widgets.dart';
@@ -758,6 +764,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       title: 'Restore & Import Data',
       subtitle: 'Upload reference Excel (.xlsx) workbook • Uninstall-safe local backups',
       children: [
+        const _GoogleDriveRestoreCard(),
+        const SizedBox(height: AppSpacing.lg),
         AppSectionCard(
           title: 'Upload Excel Workbook (.xlsx)',
           subtitle: 'Imports INVENTORY DATA, Fresh/Return Inward, Outward Sales, Silai & EMB',
@@ -829,6 +837,195 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _GoogleDriveRestoreCard extends StatefulWidget {
+  const _GoogleDriveRestoreCard();
+
+  @override
+  State<_GoogleDriveRestoreCard> createState() => _GoogleDriveRestoreCardState();
+}
+
+class _GoogleDriveRestoreCardState extends State<_GoogleDriveRestoreCard> {
+  String _tier = 'daily'; // daily | weekly | monthly | yearly
+  bool _loading = false;
+  bool _restoring = false;
+  String? _message;
+  List<drive.File> _files = [];
+
+  List<String> _segmentsForTier(String tier) {
+    final now = DateTime.now();
+    final mm = now.month.toString().padLeft(2, '0');
+    return switch (tier) {
+      'daily' => [GoogleDriveConfig.dailyFolder, '${now.year}', mm],
+      'weekly' => [GoogleDriveConfig.weeklyFolder, '${now.year}'],
+      'monthly' => [GoogleDriveConfig.monthlyFolder, '${now.year}'],
+      _ => [GoogleDriveConfig.yearlyFolder],
+    };
+  }
+
+  Future<void> _loadDriveBackups() async {
+    setState(() {
+      _loading = true;
+      _message = null;
+    });
+    try {
+      final signedIn = await GoogleDriveAuthService.instance.isSignedIn();
+      if (!signedIn) {
+        if (mounted) {
+          setState(() => _message = 'Pehle Settings → Backup se Google Drive connect karein.');
+        }
+        return;
+      }
+      final list = await GoogleDriveService.instance.listFilesInPath(_segmentsForTier(_tier));
+      final dbFiles = list.where((f) => (f.name ?? '').endsWith('.db')).toList();
+      if (mounted) {
+        setState(() {
+          _files = dbFiles;
+          _message = dbFiles.isEmpty
+              ? 'Is folder ($_tier) mein abhi koi backup file nahi mili.'
+              : '${dbFiles.length} backup file(s) mili.';
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _message = 'Error loading Drive backups: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _restoreFile(drive.File file) async {
+    final id = file.id;
+    final name = file.name ?? 'backup.db';
+    if (id == null) return;
+
+    final ok = await AppConfirmDialog.show(
+      context,
+      title: 'Restore from Google Drive?',
+      message:
+          'File: $name\n\nPehle automatic "pre_restore" safety backup local disk par banega, phir integrity check ke baad safe restore hoga.',
+      confirmLabel: 'Restore Now',
+      destructive: true,
+    );
+    if (!ok) return;
+
+    setState(() => _restoring = true);
+    try {
+      await RestoreService.instance.restoreFromDriveFile(
+        driveFileId: id,
+        fileName: name,
+      );
+      if (!mounted) return;
+      AppSnackbar.success(context, 'Restored "$name" safely from Google Drive!');
+      setState(() => _message = '✓ Restored "$name" successfully!');
+    } catch (e) {
+      if (!mounted) return;
+      AppSnackbar.error(context, 'Restore failed (safely rolled back): $e');
+      setState(() => _message = 'Restore failed: $e');
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
+
+  String _fmtBytes(String? rawSize) {
+    final bytes = int.tryParse(rawSize ?? '') ?? 0;
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppSectionCard(
+      title: 'Restore From Google Drive (Safe 8-Step Restore)',
+      subtitle: 'Automatic pre_restore safety backup + integrity check + instant rollback',
+      icon: Icons.cloud_download_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final t in const ['daily', 'weekly', 'monthly', 'yearly'])
+                ChoiceChip(
+                  label: Text(t[0].toUpperCase() + t.substring(1)),
+                  selected: _tier == t,
+                  onSelected: (_loading || _restoring)
+                      ? null
+                      : (_) => setState(() {
+                            _tier = t;
+                            _files = [];
+                          }),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          AppPrimaryButton(
+            label: 'Load Backups from Google Drive',
+            icon: Icons.cloud_sync_outlined,
+            isLoading: _loading,
+            onPressed: (_loading || _restoring) ? null : _loadDriveBackups,
+          ),
+          if (_message != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              _message!,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (_files.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.md),
+            ..._files.map((f) {
+              final mod = f.modifiedTime?.toLocal();
+              final modStr = mod == null ? '' : DateFormat('dd MMM yyyy, hh:mm a').format(mod);
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.45)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.storage_outlined, size: 18),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            f.name ?? 'backup.db',
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                          ),
+                          Text(
+                            '${_fmtBytes(f.size)}${modStr.isEmpty ? "" : "  •  $modStr"}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    AppSecondaryButton(
+                      label: _restoring ? 'Restoring...' : 'Restore',
+                      icon: Icons.restore,
+                      onPressed: _restoring ? null : () => _restoreFile(f),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
     );
   }
 }
