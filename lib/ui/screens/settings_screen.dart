@@ -204,11 +204,80 @@ class _SettingsScreenState extends State<SettingsScreen> {
         setState(() => _importing = true);
       }
 
-      final report = await ExcelWorkbookImportService.instance.executeImport(
-        filePath: preview.filePath,
-        fileName: preview.fileName,
-        mode: chosenMode,
+      final progressNotifier = ValueNotifier<({String stage, int done, int total})>(
+        (stage: 'Starting import...', done: 0, total: 1),
       );
+      var dialogOpen = true;
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: Text('Importing ${preview.fileName}'),
+            content: SizedBox(
+              width: 420,
+              child: ValueListenableBuilder<({String stage, int done, int total})>(
+                valueListenable: progressNotifier,
+                builder: (_, p, __) {
+                  final safeTotal = p.total > 0 ? p.total : 1;
+                  final ratio = (p.done / safeTotal).clamp(0.0, 1.0);
+                  final pct = (ratio * 100).round();
+                  final remaining = (p.total - p.done).clamp(0, p.total);
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        p.stage,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 12),
+                      LinearProgressIndicator(value: p.total <= 1 && p.done == 0 ? null : ratio),
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('Done: ${p.done} / ${p.total}'),
+                          Text(
+                            '$pct%',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Remaining: $remaining rows',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ).whenComplete(() => dialogOpen = false);
+
+      ExcelImportReport report;
+      try {
+        report = await ExcelWorkbookImportService.instance.executeImport(
+          filePath: preview.filePath,
+          fileName: preview.fileName,
+          mode: chosenMode,
+          onProgress: (stage, done, total) {
+            progressNotifier.value = (stage: stage, done: done, total: total);
+          },
+        );
+      } finally {
+        if (dialogOpen && mounted) {
+          Navigator.of(context, rootNavigator: true).pop();
+        }
+        progressNotifier.dispose();
+      }
       if (!mounted) return;
       setState(() {
         _lastImport = report;

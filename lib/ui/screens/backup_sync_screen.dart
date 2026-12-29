@@ -7,6 +7,7 @@ import '../../services/backup/merge_engine.dart';
 import '../../services/drive/google_drive_auth_service.dart';
 import '../widgets/widgets.dart';
 
+/// Clean, beginner-friendly Google Drive Backup & Multi-Device Sync screen.
 class BackupSyncScreen extends StatefulWidget {
   const BackupSyncScreen({super.key});
 
@@ -48,33 +49,87 @@ class _BackupSyncScreenState extends State<BackupSyncScreen> {
   @override
   Widget build(BuildContext context) {
     return AppPageContainer(
-      title: 'Google Drive Backup & 4-Tier Merge',
-      subtitle: 'Device: ${DeviceInfoUtils.deviceId}  •  Google Drive Only (No Firebase)',
+      title: 'Google Drive Backup & Auto-Sync',
+      subtitle: 'Device: ${DeviceInfoUtils.deviceId}  •  Auto-backup every 2 hours (only if data changed)',
       actions: [
         AppStatusBadge(
           label: _connected ? 'Google Drive Connected' : 'Not Connected',
           tone: _connected ? AppStatusTone.success : AppStatusTone.warning,
           icon: _connected ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
         ),
+        const AppStatusBadge(
+          label: '2h Smart Auto-Backup ON',
+          tone: AppStatusTone.info,
+          icon: Icons.schedule_outlined,
+        ),
       ],
       children: [
+        // Live notification banner when another device uploads newer data!
+        ValueListenableBuilder<String?>(
+          valueListenable: AutoBackupScheduler.instance.remoteUpdateNotifier,
+          builder: (context, notice, _) {
+            if (notice == null) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.md),
+              child: AppInfoBanner(
+                title: 'New Update From Another Device!',
+                message: notice,
+                tone: AppStatusTone.success,
+                icon: Icons.notifications_active_outlined,
+              ),
+            );
+          },
+        ),
         AppInfoBanner(
           title: 'Current Status',
           message: _status,
           tone: _status.startsWith('Error:') ? AppStatusTone.danger : AppStatusTone.info,
           icon: _status.startsWith('Error:') ? Icons.error_outline : Icons.info_outline,
         ),
+        const SizedBox(height: AppSpacing.md),
+        ValueListenableBuilder<String>(
+          valueListenable: AutoBackupScheduler.instance.statusNotifier,
+          builder: (context, autoMsg, _) => AppInfoBanner(
+            title: 'Auto-Backup Status (Smart Change Check)',
+            message: autoMsg,
+            tone: AppStatusTone.neutral,
+            icon: Icons.autorenew,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        const AppSectionCard(
+          title: 'Simple 3-Step Flow (Kya Karna Hai?)',
+          icon: Icons.lightbulb_outline,
+          child: Column(
+            children: [
+              AppStatRow(
+                label: 'Step 1 — One-Time Connect',
+                value: '"Connect Google Drive" dabakar apna backup Gmail allow karein.',
+              ),
+              Divider(),
+              AppStatRow(
+                label: 'Step 2 — Automatic Safe Backup',
+                value: 'App khuli ho to har 2 ghante mein sirf tab backup lega jab naya change ho!',
+              ),
+              Divider(),
+              AppStatRow(
+                label: 'Step 3 — Multi-Device Sync',
+                value: 'Dusre PC/mobile ka data laane ke liye "Sync & Merge Devices" dabaein.',
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: AppSpacing.lg),
         AppSectionCard(
-          title: 'Google Drive & Two-Way Device Sync',
-          subtitle: 'Every device writes to its own folder — zero overwrites',
+          title: 'Backup & Sync Actions',
+          subtitle: 'Har device apna alag folder likhta hai — kabhi overwrite nahi hota',
           icon: Icons.cloud_sync_outlined,
           child: Wrap(
             spacing: AppSpacing.sm,
             runSpacing: AppSpacing.sm,
             children: [
               AppPrimaryButton(
-                label: 'Connect Google Drive',
+                label: _connected ? 'Reconnect Google Drive' : 'Connect Google Drive',
                 icon: Icons.login,
                 isLoading: _busy,
                 onPressed: _busy
@@ -87,13 +142,16 @@ class _BackupSyncScreenState extends State<BackupSyncScreen> {
                         }),
               ),
               AppSecondaryButton(
-                label: 'Daily Backup Now',
+                label: 'Backup Now (If Changed)',
                 icon: Icons.backup_outlined,
                 onPressed: _busy
                     ? null
-                    : () => _runAction('Running Daily Backup & Upload', () async {
-                          await AutoBackupScheduler.instance.runDailyBackupAndSync();
-                          return 'Daily backup + DeviceSync file uploaded safely!';
+                    : () => _runAction('Checking changes & running backup', () async {
+                          final didBackup = await AutoBackupScheduler.instance
+                              .runBackupIfChanged(reason: 'Manual Smart Backup');
+                          return didBackup
+                              ? 'New changes backed up & uploaded safely!'
+                              : 'No new changes found — duplicate backup skipped!';
                         }),
               ),
               AppSecondaryButton(
@@ -103,6 +161,7 @@ class _BackupSyncScreenState extends State<BackupSyncScreen> {
                     ? null
                     : () => _runAction('Syncing Other Devices (UUID Merge)', () async {
                           final s = await MergeEngine.instance.syncAndMergeFromOtherDevices();
+                          AutoBackupScheduler.instance.dismissRemoteNotice();
                           return 'Merged: +${s.inserted} new, ~${s.updated} updated, ${s.conflicts} conflicts logged.';
                         }),
               ),
@@ -111,7 +170,7 @@ class _BackupSyncScreenState extends State<BackupSyncScreen> {
         ),
         const SizedBox(height: AppSpacing.lg),
         AppSectionCard(
-          title: 'Non-Destructive Period Merges & Archives',
+          title: 'Non-Destructive Period Archives',
           subtitle: 'Creates verified sealed archives — NEVER deletes live database records',
           icon: Icons.archive_outlined,
           child: Wrap(
@@ -153,42 +212,6 @@ class _BackupSyncScreenState extends State<BackupSyncScreen> {
               ),
             ],
           ),
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        const AppDataTable(
-          columns: ['Tier', 'Schedule', 'Safety Rule', 'Drive Folder'],
-          rows: [
-            [
-              Text('Daily Backup', softWrap: true),
-              Text('8:00 PM + App Close + Manual', softWrap: true),
-              AppStatusBadge(label: 'SHA-256 Verified', tone: AppStatusTone.success),
-              Text('Daily/YYYY/MM/', softWrap: true),
-            ],
-            [
-              Text('Device Sync', softWrap: true),
-              Text('Daily + Next-Day Open', softWrap: true),
-              AppStatusBadge(label: 'UUID Merge (No Overwrite)', tone: AppStatusTone.info),
-              Text('DeviceSync/<DEVICE>/', softWrap: true),
-            ],
-            [
-              Text('Weekly Merge', softWrap: true),
-              Text('Sunday + Auto-Catchup', softWrap: true),
-              AppStatusBadge(label: 'Non-Destructive', tone: AppStatusTone.success),
-              Text('Weekly/YYYY/', softWrap: true),
-            ],
-            [
-              Text('Monthly Merge', softWrap: true),
-              Text('Month-End / 1st', softWrap: true),
-              AppStatusBadge(label: 'Permanent Archive', tone: AppStatusTone.success),
-              Text('Monthly/YYYY/', softWrap: true),
-            ],
-            [
-              Text('Yearly Merge', softWrap: true),
-              Text('31 Mar (FY) / 31 Dec (CY)', softWrap: true),
-              AppStatusBadge(label: 'Never Auto-Delete', tone: AppStatusTone.warning),
-              Text('Yearly/', softWrap: true),
-            ],
-          ],
         ),
       ],
     );

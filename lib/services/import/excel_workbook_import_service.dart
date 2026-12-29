@@ -298,16 +298,52 @@ class ExcelWorkbookImportService {
   }
 
   /// Step 2: Execute import using the user's chosen [ImportConflictMode].
+  /// Optional [onProgress] callback reports real-time `(stage, done, total)` counts.
   Future<ExcelImportReport> executeImport({
     required String filePath,
     required String fileName,
     required ImportConflictMode mode,
+    void Function(String stage, int done, int total)? onProgress,
   }) async {
+    onProgress?.call('Reading Excel workbook...', 0, 1);
+    await Future<void>.delayed(Duration.zero);
     final bytes = await File(filePath).readAsBytes();
     final excel = Excel.decodeBytes(bytes);
     final db = await AppDatabase.instance.database;
     final now = AppDateUtils.nowIsoUtc();
     final dev = DeviceInfoUtils.deviceId;
+
+    // Pre-calculate total rows across recognized sheets for exact progress bar.
+    var totalRows = 0;
+    for (final entry in excel.tables.entries) {
+      final name = entry.key.trim().toLowerCase();
+      final rows = entry.value.rows;
+      if (rows.length <= 1) continue;
+      if (name.contains('inventory') ||
+          name.contains('fresh inward') ||
+          name.contains('return inward') ||
+          name.contains('outward') ||
+          name.contains('portal sale') ||
+          name.contains('silai') ||
+          name.contains('emb')) {
+        final headerIdx = _findHeaderRow(rows, 'sku');
+        if (headerIdx + 1 < rows.length) {
+          totalRows += rows.length - (headerIdx + 1);
+        }
+      }
+    }
+    if (totalRows <= 0) totalRows = 1;
+    var processedRows = 0;
+    onProgress?.call('Preparing $totalRows rows...', 0, totalRows);
+    await Future<void>.delayed(Duration.zero);
+
+    Future<void> tick(String sheetName) async {
+      processedRows++;
+      if (processedRows == 1 || processedRows % 25 == 0 || processedRows >= totalRows) {
+        onProgress?.call('Importing $sheetName...', processedRows, totalRows);
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
 
     final existingSkuRows = await db.query(SkuItem.tableName);
     final skuUuidMap = <String, String>{
@@ -373,6 +409,7 @@ class ExcelWorkbookImportService {
           if (iSku < 0) continue;
 
           for (var r = headerIdx + 1; r < rows.length; r++) {
+            await tick(entry.key);
             final row = rows[r];
             final sku = _cellStr(row, iSku).toUpperCase();
             if (sku.isEmpty || sku == 'TOTAL' || sku == 'N') {
@@ -415,6 +452,7 @@ class ExcelWorkbookImportService {
           if (iSku < 0 || iQty < 0) continue;
 
           for (var r = headerIdx + 1; r < rows.length; r++) {
+            await tick(entry.key);
             final sku = _cellStr(rows[r], iSku).toUpperCase();
             final qty = _cellInt(rows[r], iQty);
             if (sku.isEmpty || qty <= 0) {
@@ -456,6 +494,7 @@ class ExcelWorkbookImportService {
           if (iSku < 0 || iQty < 0) continue;
 
           for (var r = headerIdx + 1; r < rows.length; r++) {
+            await tick(entry.key);
             final sku = _cellStr(rows[r], iSku).toUpperCase();
             final qty = _cellInt(rows[r], iQty);
             if (sku.isEmpty || qty <= 0) {
@@ -501,6 +540,7 @@ class ExcelWorkbookImportService {
           if (iSku < 0 || iQty < 0) continue;
 
           for (var r = headerIdx + 1; r < rows.length; r++) {
+            await tick(entry.key);
             final row = rows[r];
             final sku = _cellStr(row, iSku).toUpperCase();
             final qty = _cellInt(row, iQty);
@@ -573,6 +613,7 @@ class ExcelWorkbookImportService {
           if (iSku < 0 || iIssue < 0) continue;
 
           for (var r = headerIdx + 1; r < rows.length; r++) {
+            await tick(entry.key);
             final row = rows[r];
             final sku = _cellStr(row, iSku).toUpperCase();
             final iss = _cellInt(row, iIssue);
@@ -615,6 +656,7 @@ class ExcelWorkbookImportService {
       }
     });
 
+    onProgress?.call('Completed!', totalRows, totalRows);
     return ExcelImportReport(
       skus: skuCount,
       freshInward: freshCount,
