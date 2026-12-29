@@ -1,10 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
 import '../../data/database/app_database.dart';
-import '../../services/backup/backup_service.dart';
 import '../../services/branding/app_branding_service.dart';
 import '../../services/branding/app_preferences_service.dart';
 import '../../services/branding/app_theme_service.dart';
@@ -50,7 +47,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _lockEnabled = false;
   bool _hasPin = false;
   bool _importing = false;
-  String _externalBackupPath = '';
   ExcelImportReport? _lastImport;
 
   @override
@@ -78,12 +74,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _load() async {
     final enabled = await AppLockService.instance.isLockEnabled();
     final hasPin = await AppLockService.instance.hasPinConfigured();
-    final extDir = await AppDatabase.instance.getExternalBackupDir();
     if (!mounted) return;
     setState(() {
       _lockEnabled = enabled;
       _hasPin = hasPin;
-      _externalBackupPath = extDir.path;
     });
   }
 
@@ -399,29 +393,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Future<void> _restoreDbBackup() async {
-    final confirm = await AppConfirmDialog.show(
-      context,
-      title: 'Restore SQLite Backup (.db)?',
-      message:
-          'A safety pre-restore backup will be created automatically before restoring. The selected .db file will be integrity-checked first.',
-      confirmLabel: 'Choose .db & Restore',
-    );
-    if (!confirm) return;
-    setState(() => _importing = true);
-    try {
-      final restoredName = await BackupService.instance.pickAndRestoreDbBackup();
-      if (!mounted) return;
-      setState(() => _importing = false);
-      if (restoredName == null) return;
-      AppSnackbar.success(context, '✓ Backup "$restoredName" restored & verified!');
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _importing = false);
-      AppSnackbar.error(context, 'Restore failed: $e');
-    }
-  }
-
   Future<void> _clearAllData() async {
     final ok = await AppConfirmDialog.show(
       context,
@@ -435,19 +406,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await AppDatabase.instance.clearAllStockData();
     if (!mounted) return;
     AppSnackbar.warning(context, 'All stock data cleared! Ready for a clean fresh setup.');
-  }
-
-  Future<void> _openExternalBackupFolder() async {
-    if (_externalBackupPath.isEmpty) return;
-    try {
-      if (Platform.isMacOS) {
-        await Process.run('open', [_externalBackupPath]);
-      } else if (Platform.isWindows) {
-        await Process.run('explorer', [_externalBackupPath]);
-      }
-    } catch (e) {
-      if (mounted) AppSnackbar.error(context, 'Could not open folder: $e');
-    }
   }
 
   @override
@@ -472,7 +430,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Tab(icon: Icon(Icons.tune_outlined), text: 'General'),
                 Tab(icon: Icon(Icons.security_outlined), text: 'Security'),
                 Tab(icon: Icon(Icons.cloud_sync_outlined), text: 'Drive'),
-                Tab(icon: Icon(Icons.upload_file_outlined), text: 'Excel / Local'),
+                Tab(icon: Icon(Icons.upload_file_outlined), text: 'Excel Import'),
                 Tab(icon: Icon(Icons.restore_from_trash_outlined), text: 'Trash'),
                 Tab(icon: Icon(Icons.help_outline), text: 'Help'),
               ],
@@ -755,13 +713,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildRestoreTab() {
     return AppPageContainer(
-      title: 'Excel Import & Local Backups',
-      subtitle: 'Upload reference Excel (.xlsx) workbook • Uninstall-safe local .db restore',
+      title: 'Excel Import',
+      subtitle: 'Upload reference Excel (.xlsx) workbook with live progress bar',
       children: [
         const AppInfoBanner(
-          title: 'Google Drive Backup & Restore Alag Tab Mein Hai',
+          title: 'Google Drive Backup & Sync Alag Tab Mein Hai',
           message:
-              'Cloud Backup, Auto-Sync aur Google Drive Restore ke liye upar "Drive" tab use karein. Yahan sirf Excel (.xlsx) import aur local .db backups manage hote hain.',
+              'Cloud Backup aur Sync ke liye upar "Drive" tab use karein. Yahan sirf Excel (.xlsx) file import hoti hai.',
           tone: AppStatusTone.info,
           icon: Icons.info_outline,
         ),
@@ -789,39 +747,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   icon: Icons.check_circle_outline,
                 ),
               ],
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        AppSectionCard(
-          title: 'Uninstall-Safe Local Backup Folder',
-          subtitle: 'Even if you uninstall the app, your `.db` backups stay safe here!',
-          icon: Icons.folder_special_outlined,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SelectableText(
-                _externalBackupPath.isEmpty ? 'Documents/OM_MAVTAR_Backups' : _externalBackupPath,
-                style: const TextStyle(fontFamily: 'Courier', fontSize: 13),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Wrap(
-                spacing: AppSpacing.sm,
-                runSpacing: AppSpacing.sm,
-                children: [
-                  AppPrimaryButton(
-                    label: 'Restore Backup (.db)',
-                    icon: Icons.restore,
-                    isLoading: _importing,
-                    onPressed: _importing ? null : _restoreDbBackup,
-                  ),
-                  AppSecondaryButton(
-                    label: 'Open Backup Folder',
-                    icon: Icons.folder_open_outlined,
-                    onPressed: _openExternalBackupFolder,
-                  ),
-                ],
-              ),
             ],
           ),
         ),
