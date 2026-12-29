@@ -11,37 +11,137 @@ import '../drive/google_drive_auth_service.dart';
 import 'backup_service.dart';
 import 'merge_engine.dart';
 
+class BackupNotificationItem {
+  final String title;
+  final String detail;
+  final DateTime time;
+  final bool isError;
+  final bool isSuccess;
+
+  const BackupNotificationItem({
+    required this.title,
+    required this.detail,
+    required this.time,
+    this.isError = false,
+    this.isSuccess = false,
+  });
+}
+
 /// Smart Cross-Platform Auto-Backup & Multi-Device Notification Scheduler.
 ///
 /// Features:
-/// - **Every 2 hours (while app is open):** Checks if local data actually changed
-///   via lightweight SQL fingerprint. **SKIPS backup if zero changes!**
-/// - **Daily scheduled backup (default 8:00 PM)**
-/// - **App-launch catch-up & remote update check:** Flushes offline queue,
-///   checks other devices' uploads in `DeviceSync/`, and posts a live notice
-///   via [remoteUpdateNotifier] when new changes arrive from another device!
+/// - **Customizable interval:** `0` (Manual Only), `1h`, `2h` (default), `3h`, `6h`
+/// - **Smart Change-Detection Fingerprint:** **SKIPS duplicate backup** if zero data changed!
+/// - **Live Dashboard Notifiers:** Drive connection, last backup time, notifications log,
+///   and remote update notices for the top header pill & notification bell.
 class AutoBackupScheduler {
   AutoBackupScheduler._();
   static final AutoBackupScheduler instance = AutoBackupScheduler._();
 
   static const String _kLastFingerprint = 'auto_backup_last_fingerprint_v1';
   static const String _kLastBackupAt = 'auto_backup_last_time_v1';
+  static const String _kIntervalHours = 'auto_backup_interval_hours_v1';
 
+  final ValueNotifier<bool> connectedNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<int> intervalHoursNotifier = ValueNotifier<int>(2);
+  final ValueNotifier<String?> lastBackupAtNotifier = ValueNotifier<String?>(null);
   final ValueNotifier<String> statusNotifier =
-      ValueNotifier<String>('Auto-backup active: checks every 2 hours (only if data changed).');
+      ValueNotifier<String>('Checking backup status...');
   final ValueNotifier<String?> remoteUpdateNotifier = ValueNotifier<String?>(null);
+  final ValueNotifier<List<BackupNotificationItem>> notificationsNotifier =
+      ValueNotifier<List<BackupNotificationItem>>([]);
 
   Timer? _dailyTimer;
   Timer? _periodicTimer;
   bool _isRunning = false;
 
-  void start() {
+  void _addNotice(
+    String title,
+    String detail, {
+    bool isError = false,
+    bool isSuccess = false,
+  }) {
+    final current = notificationsNotifier.value;
+    final next = [
+      BackupNotificationItem(
+        title: title,
+        detail: detail,
+        time: DateTime.now(),
+        isError: isError,
+        isSuccess: isSuccess,
+      ),
+      ...current,
+    ];
+    notificationsNotifier.value = next.take(15).toList();
+  }
+
+  Future<void> start() async {
     _scheduleNextDailyRun();
+    await refreshStatus();
+    _restartPeriodicTimer();
+  }
+
+  Future<void> refreshStatus() async {
+    try {
+      final signedIn = await GoogleDriveAuthService.instance.isSignedIn();
+      connectedNotifier.value = signedIn;
+      final savedInterval = await _readSetting(_kIntervalHours);
+      if (savedInterval != null) {
+        final parsed = int.tryParse(savedInterval);
+        if (parsed != null && [0, 1, 2, 3, 6].contains(parsed)) {
+          intervalHoursNotifier.value = parsed;
+        }
+      }
+      lastBackupAtNotifier.value = await _readSetting(_kLastBackupAt);
+      _updateStatusLine();
+    } catch (_) {}
+  }
+
+  void setConnected(bool connected) {
+    connectedNotifier.value = connected;
+    _addNotice(
+      connected ? 'Google Drive Connected' : 'Google Drive Disconnected',
+      connected
+          ? 'Auto-backup aur multi-device sync ab ready hai.'
+          : 'Sirf local backup active hai. Cloud backup ke liye dubara connect karein.',
+      isSuccess: connected,
+    );
+    _updateStatusLine();
+  }
+
+  Future<void> setIntervalHours(int hours) async {
+    final safe = [0, 1, 2, 3, 6].contains(hours) ? hours : 2;
+    intervalHoursNotifier.value = safe;
+    await _writeSetting(_kIntervalHours, '$safe');
+    _restartPeriodicTimer();
+    _addNotice(
+      'Backup Schedule Updated',
+      safe == 0
+          ? 'Auto-backup band kar diya gaya hai (Manual Only).'
+          : 'Ab app khuli rehne par har $safe ghante mein smart check hoga.',
+      isSuccess: true,
+    );
+    _updateStatusLine();
+  }
+
+  void _updateStatusLine() {
+    final hrs = intervalHoursNotifier.value;
+    if (hrs == 0) {
+      statusNotifier.value = 'Manual backup mode ON (Auto-backup off).';
+    } else {
+      statusNotifier.value =
+          'Auto-backup active: checks every $hrs hour${hrs == 1 ? "" : "s"} (only if data changed).';
+    }
+  }
+
+  void _restartPeriodicTimer() {
     _periodicTimer?.cancel();
-    // Auto-check every 2 hours while app is open (only backs up if data changed).
+    _periodicTimer = null;
+    final hrs = intervalHoursNotifier.value;
+    if (hrs <= 0) return;
     _periodicTimer = Timer.periodic(
-      const Duration(hours: 2),
-      (_) => unawaited(runBackupIfChanged(reason: '2-Hour Auto Check')),
+      Duration(hours: hrs),
+      (_) => unawaited(runBackupIfChanged(reason: '${hrs}h Auto Check')),
     );
   }
 
@@ -117,12 +217,21 @@ class AutoBackupScheduler {
     _isRunning = true;
     try {
       final signedIn = await GoogleDriveAuthService.instance.isSignedIn();
-      if (!signedIn) return;
+      connectedNotifier.value = signedIn;
+      if (!signedIn) {
+        _addNotice(
+          'Backup Reminder',
+          'Google Drive abhi connected nahi hai. Cloud backup ke liye Settings → Backup se connect karein.',
+        );
+        return;
+      }
       await BackupService.instance.flushOfflineQueue();
       final merged = await MergeEngine.instance.syncAndMergeFromOtherDevices();
       if (merged.inserted > 0 || merged.updated > 0) {
-        remoteUpdateNotifier.value =
+        final msg =
             'New data synced from another device: +${merged.inserted} new, ~${merged.updated} updated!';
+        remoteUpdateNotifier.value = msg;
+        _addNotice('Remote Update Synced', msg, isSuccess: true);
       }
     } catch (e) {
       debugPrint('Startup sync skipped/offline: $e');
@@ -144,13 +253,15 @@ class AutoBackupScheduler {
       final lastFp = await _readSetting(_kLastFingerprint);
 
       if (!force && lastFp != null && lastFp == currentFp) {
-        statusNotifier.value =
-            '$reason: Koi naya change nahi mila — duplicate backup skip kiya gaya.';
+        final msg = '$reason: Koi naya change nahi mila — duplicate backup skip kiya gaya.';
+        statusNotifier.value = msg;
+        _addNotice('Backup Skipped (No Changes)', msg);
         return false;
       }
 
       statusNotifier.value = '$reason: Backup & upload chal raha hai...';
       final signedIn = await GoogleDriveAuthService.instance.isSignedIn();
+      connectedNotifier.value = signedIn;
 
       await BackupService.instance.createVerifiedLocalBackup(
         backupType: 'daily',
@@ -167,12 +278,22 @@ class AutoBackupScheduler {
       final nowIso = AppDateUtils.nowIsoUtc();
       await _writeSetting(_kLastFingerprint, currentFp);
       await _writeSetting(_kLastBackupAt, nowIso);
-      statusNotifier.value = signedIn
-          ? '✓ Backup verified & uploaded to Google Drive!'
-          : '✓ Local backup verified in OM_MAVTAR_Backups/ (Drive not signed in).';
+      lastBackupAtNotifier.value = nowIso;
+
+      final okMsg = signedIn
+          ? 'Backup verified & uploaded to Google Drive!'
+          : 'Local backup verified in OM_MAVTAR_Backups/ (Drive not connected).';
+      statusNotifier.value = '✓ $okMsg';
+      _addNotice(
+        signedIn ? 'Cloud Backup Complete' : 'Local Backup Complete',
+        okMsg,
+        isSuccess: true,
+      );
       return true;
     } catch (e) {
-      statusNotifier.value = 'Backup warning (saved locally if possible): $e';
+      final errMsg = 'Backup warning: $e';
+      statusNotifier.value = errMsg;
+      _addNotice('Backup Failed', errMsg, isError: true);
       return false;
     } finally {
       _isRunning = false;

@@ -24,8 +24,13 @@ import 'recycle_bin_screen.dart';
 /// 6. Help     (Complete Excel → App Guide)
 class SettingsScreen extends StatefulWidget {
   final VoidCallback onLockNow;
+  final int initialTabIndex;
 
-  const SettingsScreen({super.key, required this.onLockNow});
+  const SettingsScreen({
+    super.key,
+    required this.onLockNow,
+    this.initialTabIndex = 0,
+  });
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -436,6 +441,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     return DefaultTabController(
       length: 6,
+      initialIndex: widget.initialTabIndex.clamp(0, 5),
       child: Column(
         children: [
           Container(
