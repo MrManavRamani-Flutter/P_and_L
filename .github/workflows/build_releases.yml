@@ -93,11 +93,22 @@ jobs:
           GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
           GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:GOOGLE_DESKTOP_CLIENT_ID) -or [string]::IsNullOrWhiteSpace($env:GOOGLE_DESKTOP_CLIENT_SECRET)) {
+          $cid = $env:GOOGLE_DESKTOP_CLIENT_ID.Trim()
+          $csec = $env:GOOGLE_DESKTOP_CLIENT_SECRET.Trim()
+          if ([string]::IsNullOrWhiteSpace($cid) -or [string]::IsNullOrWhiteSpace($csec)) {
             Write-Host "::error::Missing GitHub Secrets: GOOGLE_DESKTOP_CLIENT_ID and/or GOOGLE_DESKTOP_CLIENT_SECRET"
             exit 1
           }
-          flutter build windows --release --dart-define="GOOGLE_DESKTOP_CLIENT_ID=$($env:GOOGLE_DESKTOP_CLIENT_ID.Trim())" --dart-define="GOOGLE_DESKTOP_CLIENT_SECRET=$($env:GOOGLE_DESKTOP_CLIENT_SECRET.Trim())"
+          if ($cid.Contains("|") -or $csec.Contains("|") -or $cid.Contains("pbcopy") -or $csec.Contains("pbcopy")) {
+            Write-Host "::error::Invalid GitHub Secret value! Looks like a shell command (containing | or pbcopy) was pasted instead of the actual Client ID / Client Secret string."
+            exit 1
+          }
+          @{
+            GOOGLE_DESKTOP_CLIENT_ID = $cid
+            GOOGLE_DESKTOP_CLIENT_SECRET = $csec
+          } | ConvertTo-Json | Set-Content -Path "dart_defines.json" -Encoding UTF8
+          flutter build windows --release --dart-define-from-file=dart_defines.json
+          Remove-Item -Path "dart_defines.json" -Force -ErrorAction SilentlyContinue
       - name: Build Single Windows Setup (.exe)
         shell: pwsh
         run: |
