@@ -84,6 +84,55 @@ class GoogleDriveService {
     return uploaded;
   }
 
+  /// Uploads a consolidated archive file, **updating in-place** if a file with
+  /// the exact same [remoteFileName] already exists in [folderSegments].
+  /// Keeps EXACTLY ONE clean file per Day / Week / Month / Year on Drive!
+  Future<drive.File> uploadOrReplaceFile({
+    required File localFile,
+    required List<String> folderSegments,
+    required String remoteFileName,
+  }) async {
+    final api = await _api(interactive: false);
+    final folderId = await ensureBackupPath(folderSegments);
+    final localSize = await localFile.length();
+    final safeName = remoteFileName.replaceAll("'", "\\'");
+
+    final existing = await api.files.list(
+      q: "name = '$safeName' and '$folderId' in parents and trashed = false",
+      $fields: 'files(id, name)',
+      spaces: 'drive',
+    );
+
+    final media = drive.Media(localFile.openRead(), localSize);
+    drive.File result;
+    if (existing.files != null && existing.files!.isNotEmpty) {
+      final fileId = existing.files!.first.id!;
+      result = await api.files.update(
+        drive.File()..name = remoteFileName,
+        fileId,
+        uploadMedia: media,
+        $fields: 'id, name, size, md5Checksum, modifiedTime',
+      );
+    } else {
+      result = await api.files.create(
+        drive.File()
+          ..name = remoteFileName
+          ..parents = [folderId],
+        uploadMedia: media,
+        $fields: 'id, name, size, md5Checksum, modifiedTime',
+      );
+    }
+
+    final remoteSize = int.tryParse(result.size ?? '');
+    if (remoteSize != null && remoteSize != localSize) {
+      throw StateError(
+        'Upload verification failed: size mismatch '
+        '(local=$localSize bytes, drive=$remoteSize bytes).',
+      );
+    }
+    return result;
+  }
+
   /// Lists backup/sync files in a specific Drive folder (newest first).
   Future<List<drive.File>> listFilesInPath(List<String> folderSegments) async {
     final api = await _api(interactive: false);

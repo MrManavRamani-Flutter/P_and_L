@@ -42,6 +42,9 @@ class AutoBackupScheduler {
   static const String _kLastBackupAt = 'auto_backup_last_time_v1';
   static const String _kIntervalHours = 'auto_backup_interval_hours_v1';
   static const String _kLastSeenRemoteAt = 'auto_backup_last_seen_remote_v1';
+  static const String _kLastWeekKey = 'auto_backup_last_week_key_v1';
+  static const String _kLastMonthKey = 'auto_backup_last_month_key_v1';
+  static const String _kLastYearKey = 'auto_backup_last_year_key_v1';
 
   final ValueNotifier<bool> connectedNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<int> intervalHoursNotifier = ValueNotifier<int>(2);
@@ -363,11 +366,34 @@ class AutoBackupScheduler {
       final signedIn = await GoogleDriveAuthService.instance.isSignedIn();
       connectedNotifier.value = signedIn;
 
+      final now = DateTime.now();
       await BackupService.instance.createVerifiedLocalBackup(
         backupType: 'daily',
-        uploadToDrive: signedIn,
+        uploadToDrive: false,
       );
       if (signedIn) {
+        // 1. Single consolidated DAILY file (replaces same day's file in-place: zero clutter!)
+        await MergeEngine.instance.createPeriodArchive(
+          tier: 'daily',
+          referenceDate: now,
+        );
+        // 2. Single consolidated WEEKLY / MONTHLY / YEARLY file (updated in-place!)
+        final curWeek = AppDateUtils.weekRange(now).key;
+        final curMonth = AppDateUtils.monthRange(now).key;
+        final curYear = AppDateUtils.yearRange(now, financialYear: AppConfig.useFinancialYearByDefault).key;
+        if (await _readSetting(_kLastWeekKey) != curWeek || now.weekday == DateTime.sunday) {
+          await MergeEngine.instance.createPeriodArchive(tier: 'weekly', referenceDate: now);
+          await _writeSetting(_kLastWeekKey, curWeek);
+        }
+        if (await _readSetting(_kLastMonthKey) != curMonth) {
+          await MergeEngine.instance.createPeriodArchive(tier: 'monthly', referenceDate: now);
+          await _writeSetting(_kLastMonthKey, curMonth);
+        }
+        if (await _readSetting(_kLastYearKey) != curYear) {
+          await MergeEngine.instance.createPeriodArchive(tier: 'yearly', referenceDate: now);
+          await _writeSetting(_kLastYearKey, curYear);
+        }
+        // 3. Per-device sync snapshot for multi-device notifications
         await BackupService.instance.createVerifiedLocalBackup(
           backupType: 'device_sync',
           uploadToDrive: true,
