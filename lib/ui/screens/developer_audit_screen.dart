@@ -20,6 +20,18 @@ class DeveloperAuditScreen extends StatefulWidget {
   State<DeveloperAuditScreen> createState() => _DeveloperAuditScreenState();
 }
 
+class _DriveFolderReport {
+  final String label;
+  final List<_DriveFileItem> files;
+  const _DriveFolderReport({required this.label, required this.files});
+}
+
+class _DriveFileItem {
+  final String name;
+  final int sizeBytes;
+  const _DriveFileItem({required this.name, required this.sizeBytes});
+}
+
 class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
   final _operatorCtrl = TextEditingController();
   final _newPinCtrl = TextEditingController();
@@ -37,7 +49,8 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
   List<Map<String, Object?>> _conflictLogs = [];
   StorageStats? _stats;
   OwnerAnalytics? _analytics;
-  List<String> _driveSummary = [];
+  List<_DriveFolderReport> _driveReports = [];
+  int? _syncedUserCount;
 
   @override
   void initState() {
@@ -137,7 +150,7 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
         }
         return;
       }
-      final lines = <String>[];
+      final reports = <_DriveFolderReport>[];
       final now = DateTime.now();
       final mm = now.month.toString().padLeft(2, '0');
       final folders = <String, List<String>>{
@@ -157,11 +170,18 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
           });
         }
         final files = await GoogleDriveService.instance.listFilesInPath(entry.value);
-        lines.add('${entry.key}: ${files.length} file(s)');
-        for (final f in files.take(5)) {
-          final sz = int.tryParse(f.size ?? '') ?? 0;
-          lines.add('   • ${f.name} (${_fmtBytes(sz)})');
-        }
+        reports.add(
+          _DriveFolderReport(
+            label: entry.key,
+            files: files
+                .take(8)
+                .map((f) => _DriveFileItem(
+                      name: f.name ?? 'file',
+                      sizeBytes: int.tryParse(f.size ?? '') ?? 0,
+                    ))
+                .toList(),
+          ),
+        );
       }
       step++;
       final msg =
@@ -178,12 +198,11 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
       } catch (_) {}
       final userCount = await AuditLogService.instance.syncUsersDirectoryWithDrive();
       final devices = await GoogleDriveService.instance.listDeviceSyncFolders();
-      lines.add('DeviceSync Folders: ${devices.isEmpty ? "None yet" : devices.join(", ")}');
-      lines.add('All Synced Users (all platforms): $userCount');
       if (mounted) {
         setState(() {
-          _driveSummary = lines;
+          _driveReports = reports;
           _driveDevices = devices;
+          _syncedUserCount = userCount;
           _driveProgress = 1.0;
           _driveProgressLabel = 'Completed! $userCount user/device(s) synced across Drive.';
         });
@@ -552,23 +571,105 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
                               isLoading: _driveLoading,
                               onPressed: _driveLoading ? null : _inspectDriveFiles,
                             ),
-                            if (_driveSummary.isNotEmpty) ...[
+                            if (_driveReports.isNotEmpty) ...[
                               const SizedBox(height: AppSpacing.md),
-                              Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .surfaceContainerHighest
-                                      .withValues(alpha: 0.45),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: SelectableText(
-                                  _driveSummary.join('\n'),
-                                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.5),
-                                ),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  AppStatusBadge(
+                                    label: 'Synced Users: ${_syncedUserCount ?? _profiles.length}',
+                                    tone: AppStatusTone.success,
+                                    icon: Icons.people_outline,
+                                  ),
+                                  AppStatusBadge(
+                                    label: 'DeviceSync: ${_driveDevices.isEmpty ? "None" : _driveDevices.join(", ")}',
+                                    tone: AppStatusTone.info,
+                                    icon: Icons.devices_outlined,
+                                  ),
+                                ],
                               ),
+                              const SizedBox(height: AppSpacing.md),
+                              ..._driveReports.map((rep) {
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .surfaceContainerHighest
+                                        .withValues(alpha: 0.32),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: Theme.of(context).dividerColor.withValues(alpha: 0.45),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              const Icon(Icons.folder_outlined, size: 17),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                rep.label,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 13,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          AppStatusBadge(
+                                            label: '${rep.files.length} file${rep.files.length == 1 ? "" : "s"}',
+                                            tone: rep.files.isEmpty
+                                                ? AppStatusTone.neutral
+                                                : AppStatusTone.success,
+                                          ),
+                                        ],
+                                      ),
+                                      if (rep.files.isNotEmpty) ...[
+                                        const SizedBox(height: 8),
+                                        const Divider(height: 1),
+                                        const SizedBox(height: 6),
+                                        ...rep.files.map((f) {
+                                          final isJson = f.name.endsWith('.json');
+                                          return Padding(
+                                            padding: const EdgeInsets.symmetric(vertical: 4),
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  isJson
+                                                      ? Icons.data_object_outlined
+                                                      : Icons.storage_outlined,
+                                                  size: 16,
+                                                  color: isJson ? AppColors.warning : AppColors.info,
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Expanded(
+                                                  child: Text(
+                                                    f.name,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: const TextStyle(fontSize: 12),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 8),
+                                                AppStatusBadge(
+                                                  label: _fmtBytes(f.sizeBytes),
+                                                  tone: AppStatusTone.neutral,
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                        }),
+                                      ],
+                                    ],
+                                  ),
+                                );
+                              }),
                             ],
                           ],
                         ),
