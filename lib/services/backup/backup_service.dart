@@ -85,24 +85,37 @@ class BackupService {
     String status = 'local_only';
     String? errorMsg;
 
+    String _canonicalRemoteName(String type, String device, DateTime dt, {bool isManifest = false}) {
+      final ext = isManifest ? '.manifest.json' : '.db';
+      if (type == 'device_sync') {
+        return 'latest_$device$ext';
+      }
+      final iso = AppDateUtils.toIsoDate(dt);
+      return 'daily_$iso$ext';
+    }
+
     if (uploadToDrive) {
       final segments = customDriveSegments ??
           _defaultDriveSegments(backupType, now);
+      final remoteDbName = _canonicalRemoteName(backupType, deviceId, now);
+      final remoteManifestName = _canonicalRemoteName(backupType, deviceId, now, isManifest: true);
       try {
-        final uploaded = await GoogleDriveService.instance.uploadFile(
+        final uploaded = await GoogleDriveService.instance.uploadOrReplaceFile(
           localFile: finalFile,
           folderSegments: segments,
+          remoteFileName: remoteDbName,
         );
-        await GoogleDriveService.instance.uploadFile(
+        await GoogleDriveService.instance.uploadOrReplaceFile(
           localFile: manifestFile,
           folderSegments: segments,
+          remoteFileName: remoteManifestName,
         );
         driveFileId = uploaded.id;
         status = 'uploaded';
       } catch (e) {
         status = 'pending_upload';
         errorMsg = e.toString();
-        await _queueOfflineUpload(finalFile, manifestFile, segments);
+        await _queueOfflineUpload(finalFile, manifestFile, segments, remoteDbName, remoteManifestName);
       }
     }
 
@@ -145,6 +158,8 @@ class BackupService {
     File dbFile,
     File manifestFile,
     List<String> segments,
+    String remoteDbName,
+    String remoteManifestName,
   ) async {
     final queueDir = await _subDir('PendingUpload');
     final jobFile = File(p.join(queueDir.path, '${_uuid.v4()}.job.json'));
@@ -152,11 +167,15 @@ class BackupService {
       'db_path': dbFile.path,
       'manifest_path': manifestFile.path,
       'segments': segments,
+      'remote_db_name': remoteDbName,
+      'remote_manifest_name': remoteManifestName,
       'queued_at': AppDateUtils.nowIsoUtc(),
     }));
   }
 
   /// Retries all queued offline backups once internet / Drive is available.
+  /// Always uses **in-place upsert** with canonical filename (`daily_YYYY-MM-DD.db`
+  /// or `latest_<DEVICE>.db`) so Drive NEVER accumulates duplicate timestamped files!
   Future<int> flushOfflineQueue() async {
     final queueDir = await _subDir('PendingUpload');
     final jobs = queueDir
@@ -177,14 +196,36 @@ class BackupService {
           await jobFile.delete();
           continue;
         }
-        await GoogleDriveService.instance.uploadFile(
+
+        final baseName = p.basename(dbFile.path);
+        String remoteDbName = (data['remote_db_name'] as String?) ?? baseName;
+        String remoteManifestName =
+            (data['remote_manifest_name'] as String?) ?? '$remoteDbName.manifest.json';
+
+        // Normalize legacy queued filenames (e.g. daily_MACOS_PC_2026-12-28_14-16-47.db -> daily_2026-12-28.db)
+        if (data['remote_db_name'] == null) {
+          final dateMatch = RegExp(r'(\d{4}-\d{2}-\d{2})').firstMatch(baseName);
+          if (segments.contains(GoogleDriveConfig.deviceSyncFolder)) {
+            final dev = segments.last;
+            remoteDbName = 'latest_$dev.db';
+            remoteManifestName = 'latest_$dev.manifest.json';
+          } else if (dateMatch != null) {
+            final d = dateMatch.group(1)!;
+            remoteDbName = 'daily_$d.db';
+            remoteManifestName = 'daily_$d.manifest.json';
+          }
+        }
+
+        await GoogleDriveService.instance.uploadOrReplaceFile(
           localFile: dbFile,
           folderSegments: segments,
+          remoteFileName: remoteDbName,
         );
         if (await manifestFile.exists()) {
-          await GoogleDriveService.instance.uploadFile(
+          await GoogleDriveService.instance.uploadOrReplaceFile(
             localFile: manifestFile,
             folderSegments: segments,
+            remoteFileName: remoteManifestName,
           );
         }
         await jobFile.delete();
