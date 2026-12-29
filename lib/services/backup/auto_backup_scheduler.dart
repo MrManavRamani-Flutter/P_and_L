@@ -332,6 +332,40 @@ class AutoBackupScheduler {
     return total;
   }
 
+  /// Unified 1-click Smart Sync & Merge (Backup + Restore + Users Directory):
+  /// 1. Pulls & non-destructively merges ALL other devices' `.db` snapshots.
+  /// 2. Syncs `Logs/users_directory.json` (all 4 platforms' Names & Phones, ZERO PINs!).
+  /// 3. If local business data changed (> 0 records), backs up & uploads consolidated
+  ///    Daily / Weekly / Monthly / Yearly + DeviceSync files!
+  Future<String> syncAllNow({String reason = 'Sync & Merge All'}) async {
+    final signedIn = await GoogleDriveAuthService.instance.isSignedIn();
+    connectedNotifier.value = signedIn;
+    if (!signedIn) {
+      throw StateError('Please connect Google Drive first.');
+    }
+
+    int inserted = 0;
+    int updated = 0;
+    try {
+      final merged = await MergeEngine.instance.syncAndMergeFromOtherDevices();
+      inserted = merged.inserted;
+      updated = merged.updated;
+      await markRemoteBackupSynced();
+    } catch (_) {}
+
+    // Always sync all users' profiles across Windows/macOS/Android/iOS even with 0 records!
+    final userCount = await AuditLogService.instance.syncUsersDirectoryWithDrive();
+
+    // Only upload business backup if local records > 0 AND data actually changed!
+    final didBackup = await runBackupIfChanged(reason: reason);
+    final summary =
+        'Synced $userCount user/device(s) • Merged +$inserted new, ~$updated updated • '
+        '${didBackup ? "New changes backed up!" : "Backup up to date."}';
+    statusNotifier.value = summary;
+    _addNotice('Sync & Merge Complete', summary, isSuccess: true);
+    return summary;
+  }
+
   /// Smart backup:
   /// 1. **Empty-DB Safety Guard:** NEVER uploads a 0-record blank DB!
   /// 2. **Change-Detection Fingerprint:** Skips duplicate backup if NO data changed!

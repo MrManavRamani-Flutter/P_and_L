@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
@@ -20,6 +22,8 @@ class _HelpScreenState extends State<HelpScreen> {
   DateTime? _lastSecretTap;
 
   void _handleSecretTap() {
+    // Hidden Owner Console is strictly enabled on macOS & Android only.
+    if (!Platform.isMacOS && !Platform.isAndroid) return;
     final now = DateTime.now();
     if (_lastSecretTap == null || now.difference(_lastSecretTap!).inSeconds > 3) {
       _secretTapCount = 1;

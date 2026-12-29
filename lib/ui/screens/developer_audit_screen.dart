@@ -172,18 +172,20 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
           _driveProgressLabel = msg;
         });
       }
-      // Pull device_profiles & audit_logs from other devices so Name, Phone & Actions populate!
+      // Pull device_profiles, audit_logs & shared users_directory.json from ALL 4 platforms!
       try {
         await MergeEngine.instance.syncAndMergeFromOtherDevices();
       } catch (_) {}
+      final userCount = await AuditLogService.instance.syncUsersDirectoryWithDrive();
       final devices = await GoogleDriveService.instance.listDeviceSyncFolders();
       lines.add('DeviceSync Folders: ${devices.isEmpty ? "None yet" : devices.join(", ")}');
+      lines.add('All Synced Users (all platforms): $userCount');
       if (mounted) {
         setState(() {
           _driveSummary = lines;
           _driveDevices = devices;
           _driveProgress = 1.0;
-          _driveProgressLabel = 'Completed! Synced ${devices.length} device folder(s).';
+          _driveProgressLabel = 'Completed! $userCount user/device(s) synced across Drive.';
         });
       }
       await _load();

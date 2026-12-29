@@ -228,35 +228,18 @@ class _BackupSyncScreenState extends State<BackupSyncScreen> {
                   spacing: AppSpacing.sm,
                   runSpacing: AppSpacing.sm,
                   children: [
-                    ValueListenableBuilder<bool>(
-                      valueListenable: sched.hasPendingChangesNotifier,
-                      builder: (_, hasChanges, __) => AppPrimaryButton(
-                        label: hasChanges ? 'Backup Now (New Changes)' : 'Up to Date (No Changes)',
-                        icon: hasChanges ? Icons.backup_outlined : Icons.check_circle_outline,
-                        isLoading: _busy,
-                        onPressed: (_busy || !hasChanges)
-                            ? null
-                            : () => _runAction('Checking changes & backing up', () async {
-                                  final didBackup = await sched.runBackupIfChanged(
-                                    reason: 'Manual Smart Backup',
-                                  );
-                                  await _checkAuth();
-                                  return didBackup
-                                      ? 'New changes backed up & uploaded to Google Drive!'
-                                      : sched.statusNotifier.value;
-                                }),
-                      ),
-                    ),
-                    AppSecondaryButton(
-                      label: 'Sync & Merge Devices',
+                    AppPrimaryButton(
+                      label: 'Sync & Merge All (Backup + Restore)',
                       icon: Icons.sync,
+                      isLoading: _busy,
                       onPressed: _busy
                           ? null
-                          : () => _runAction('Syncing other devices', () async {
-                                final s =
-                                    await MergeEngine.instance.syncAndMergeFromOtherDevices();
-                                await sched.markRemoteBackupSynced();
-                                return 'Merged: +${s.inserted} new, ~${s.updated} updated, ${s.conflicts} conflicts.';
+                          : () => _runAction('Smart Sync & Merge All', () async {
+                                final msg = await sched.syncAllNow(
+                                  reason: 'Sync & Merge All',
+                                );
+                                await _checkAuth();
+                                return msg;
                               }),
                     ),
                     AppSecondaryButton(

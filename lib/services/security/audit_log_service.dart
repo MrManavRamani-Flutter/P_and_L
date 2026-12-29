@@ -324,11 +324,66 @@ class AuditLogService {
     return rows.map(DeviceProfileRecord.fromMap).toList();
   }
 
-  /// Uploads a clean, human-readable `users_directory.json` (NO passwords/PINs!)
-  /// into `EmbroideryProductionBackups/Logs/` so all users' details are always
-  /// visible directly inside Google Drive too.
-  Future<void> uploadUsersDirectoryToDrive() async {
+  /// Pulls remote `Logs/users_directory.json` from Google Drive, merges it with
+  /// local `device_profiles` (by latest `last_seen_at`), saves every user into
+  /// local SQLite `device_profiles`, and uploads the unified directory back!
+  /// NO passwords/PINs ever leave any device! Works on all 4 platforms.
+  Future<int> syncUsersDirectoryWithDrive() async {
     try {
+      final db = await AppDatabase.instance.database;
+      await _ensureTable(db);
+
+      // 1. Download existing remote directory (if present) and merge into local SQLite.
+      try {
+        final files = await GoogleDriveService.instance.listFilesInPath(
+          const [GoogleDriveConfig.logsFolder],
+        );
+        final match = files.where((f) => f.name == 'users_directory.json').toList();
+        if (match.isNotEmpty && match.first.id != null) {
+          final baseDir = await AppDatabase.instance.getAppStorageDir();
+          final tmp = File(p.join(baseDir.path, 'remote_users_directory.json'));
+          await GoogleDriveService.instance.downloadFile(
+            driveFileId: match.first.id!,
+            destinationPath: tmp.path,
+          );
+          final parsed = jsonDecode(await tmp.readAsString());
+          if (parsed is Map && parsed['users'] is List) {
+            for (final item in (parsed['users'] as List)) {
+              if (item is! Map) continue;
+              final devId = (item['device_id'] as String?)?.trim() ?? '';
+              if (devId.isEmpty) continue;
+              final remoteLast = (item['last_seen_at'] as String?) ?? '';
+              final localRows = await db.query(
+                'device_profiles',
+                where: 'device_id = ?',
+                whereArgs: [devId],
+                limit: 1,
+              );
+              final localLast = localRows.isNotEmpty
+                  ? ((localRows.first['last_seen_at'] as String?) ?? '')
+                  : '';
+              if (localRows.isEmpty || remoteLast.compareTo(localLast) > 0) {
+                await db.insert(
+                  'device_profiles',
+                  {
+                    'device_id': devId,
+                    'user_name': (item['user_name'] as String?) ?? 'User',
+                    'phone_number': (item['phone_number'] as String?) ?? '',
+                    'platform': (item['platform'] as String?) ?? '',
+                    'first_seen_at': (item['first_seen_at'] as String?) ?? remoteLast,
+                    'last_seen_at': remoteLast,
+                    'updated_at': remoteLast,
+                  },
+                  conflictAlgorithm: ConflictAlgorithm.replace,
+                );
+              }
+            }
+          }
+          if (await tmp.exists()) await tmp.delete();
+        }
+      } catch (_) {}
+
+      // 2. Write merged directory (all users from all platforms!) and upload in-place.
       final profiles = await getDeviceProfiles();
       final logs = await getRecentLogs(limit: 500);
       final actionCounts = <String, int>{};
@@ -358,9 +413,15 @@ class AuditLogService {
         folderSegments: const [GoogleDriveConfig.logsFolder],
         remoteFileName: 'users_directory.json',
       );
+      return profiles.length;
     } catch (_) {
-      // Never block main backup if optional manifest upload fails offline.
+      return 0;
     }
+  }
+
+  /// Backward-compatible wrapper used by scheduler.
+  Future<void> uploadUsersDirectoryToDrive() async {
+    await syncUsersDirectoryWithDrive();
   }
 
   /// Owner-only private device nicknames — stored ONLY inside `dev_owner_gate.json`
