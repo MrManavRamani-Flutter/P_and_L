@@ -1192,11 +1192,13 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
             child: TabBar(
               isScrollable: true,
               tabAlignment: TabAlignment.start,
-              labelColor: isDark ? Theme.of(context).colorScheme.primary : Colors.white,
+              labelColor: Colors.white,
               unselectedLabelColor: isDark
-                  ? Theme.of(context).colorScheme.onSurfaceVariant
+                  ? const Color(0xFF94A3B8)
                   : const Color(0xFFCBD5E1),
-              indicatorColor: isDark ? Theme.of(context).colorScheme.primary : Colors.white,
+              labelStyle: const TextStyle(fontWeight: FontWeight.w700),
+              unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500),
+              indicatorColor: isDark ? const Color(0xFF60A5FA) : Colors.white,
               indicatorWeight: 3,
               tabs: [
                 const Tab(icon: Icon(Icons.dashboard_outlined, size: 18), text: 'Home'),
