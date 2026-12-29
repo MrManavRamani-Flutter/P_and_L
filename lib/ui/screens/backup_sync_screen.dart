@@ -75,7 +75,12 @@ class _BackupSyncScreenState extends State<BackupSyncScreen> {
       await GoogleDriveAuthService.instance.getAuthenticatedClient(interactive: true);
       AutoBackupScheduler.instance.setConnected(true);
       await _checkAuth();
-      return 'Google Drive connected successfully!';
+      // Immediately register & merge this device's profile + remote data on connect!
+      try {
+        return await AutoBackupScheduler.instance.syncAllNow(reason: 'Initial Connect Sync');
+      } catch (_) {
+        return 'Google Drive connected successfully!';
+      }
     });
   }
 
