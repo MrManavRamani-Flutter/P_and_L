@@ -1,5 +1,6 @@
 # Build outputs
 build/
+dist_releases/
 .dart_tool/
 .packages
 pubspec.lock
