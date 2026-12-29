@@ -472,20 +472,65 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
                       const SizedBox(height: AppSpacing.lg),
                       AppSectionCard(
                         title: 'Google Drive 4-Tier Folder Structure',
+                        subtitle: '1 clean consolidated file per period — past backups NEVER deleted',
                         icon: Icons.account_tree_outlined,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const SelectableText(
-                              'EmbroideryProductionBackups/\n'
-                              '├── Daily/YYYY/MM/daily_YYYY-MM-DD.db     (1 file per day, in-place upsert)\n'
-                              '├── Weekly/YYYY/weekly_YYYY-Www.db        (1 file per week)\n'
-                              '├── Monthly/YYYY/monthly_YYYY-MM.db       (1 file per month)\n'
-                              '├── Yearly/yearly_FYxxxx-xx.db            (1 file per year)\n'
-                              '└── DeviceSync/<DEVICE_ID>/...            (multi-device notifications)',
-                              style: TextStyle(fontFamily: 'monospace', fontSize: 12.5, height: 1.6),
+                            ResponsiveGrid(
+                              minItemWidth: 210,
+                              maxColumns: 5,
+                              children: const [
+                                _FolderTile(
+                                  name: 'Daily',
+                                  path: 'Daily/YYYY/MM/',
+                                  desc: '1 file/day (upsert)',
+                                  tone: AppStatusTone.success,
+                                  icon: Icons.today_outlined,
+                                ),
+                                _FolderTile(
+                                  name: 'Weekly',
+                                  path: 'Weekly/YYYY/',
+                                  desc: '1 file/week',
+                                  tone: AppStatusTone.info,
+                                  icon: Icons.date_range_outlined,
+                                ),
+                                _FolderTile(
+                                  name: 'Monthly',
+                                  path: 'Monthly/YYYY/',
+                                  desc: '1 file/month',
+                                  tone: AppStatusTone.warning,
+                                  icon: Icons.calendar_month_outlined,
+                                ),
+                                _FolderTile(
+                                  name: 'Yearly',
+                                  path: 'Yearly/',
+                                  desc: '1 file/year',
+                                  tone: AppStatusTone.neutral,
+                                  icon: Icons.event_note_outlined,
+                                ),
+                                _FolderTile(
+                                  name: 'DeviceSync',
+                                  path: 'DeviceSync/<ID>/',
+                                  desc: 'Multi-device sync',
+                                  tone: AppStatusTone.info,
+                                  icon: Icons.devices_outlined,
+                                ),
+                              ],
                             ),
                             const SizedBox(height: AppSpacing.md),
+                            if (_driveLoading || _driveProgressLabel.isNotEmpty) ...[
+                              LinearProgressIndicator(value: _driveProgress),
+                              const SizedBox(height: 6),
+                              Text(
+                                _driveProgressLabel,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                            ],
                             AppPrimaryButton(
                               label: 'Inspect Live Google Drive Files',
                               icon: Icons.cloud_sync_outlined,
@@ -518,9 +563,39 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
                         AppSectionCard(
                           title: 'Live Database Row Counts',
                           icon: Icons.table_rows_outlined,
-                          child: Column(
+                          child: ResponsiveGrid(
+                            minItemWidth: 190,
+                            maxColumns: 5,
                             children: _stats!.tableRowCounts.entries
-                                .map((e) => AppStatRow(label: e.key, value: '${e.value} rows'))
+                                .map((e) => Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                      decoration: BoxDecoration(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .surfaceContainerHighest
+                                            .withValues(alpha: 0.35),
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: Theme.of(context).dividerColor.withValues(alpha: 0.4),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              e.key,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          ),
+                                          AppStatusBadge(
+                                            label: '${e.value}',
+                                            tone: e.value > 0 ? AppStatusTone.success : AppStatusTone.neutral,
+                                          ),
+                                        ],
+                                      ),
+                                    ))
                                 .toList(),
                           ),
                         ),
@@ -618,6 +693,11 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
     if (a == null) {
       return const Center(child: Text('No analytics available.'));
     }
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final designAccent = isDark ? const Color(0xFF93C5FD) : AppColors.navyPrimary;
+    final hasProd = a.dailyProduction.any((e) => e.value > 0);
+    final hasOrders = a.dailyOrders.any((e) => e.value > 0);
+
     return AppPageContainer(
       title: 'Owner Business Analytics & P&L',
       subtitle: 'Products, unique designs, daily progress charts, top sellers & improvement tips',
@@ -629,30 +709,35 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
             SummaryCard(
               title: 'Total Products',
               value: '${a.totalSkus} SKUs',
+              subtitle: 'Out of Stock: ${a.outOfStockCount}',
               accentColor: AppColors.info,
               icon: Icons.inventory_2_outlined,
             ),
             SummaryCard(
               title: 'Unique Designs',
               value: '${a.uniqueDesigns}',
-              accentColor: AppColors.navyPrimary,
+              subtitle: 'Active styles',
+              accentColor: designAccent,
               icon: Icons.style_outlined,
             ),
             SummaryCard(
               title: 'Production (Inward)',
               value: '${a.totalProductionInward} pcs',
+              subtitle: 'Silai Pend: ${a.silaiPending}',
               accentColor: AppColors.profit,
               icon: Icons.factory_outlined,
             ),
             SummaryCard(
               title: 'Orders (Outward)',
               value: '${a.totalOrdersOutward} pcs',
+              subtitle: 'EMB Pend: ${a.embPending}',
               accentColor: AppColors.warning,
               icon: Icons.shopping_bag_outlined,
             ),
             SummaryCard(
               title: 'Stock Val. (2026)',
               value: MoneyUtils.formatPaise(a.stockValuation2026Paise),
+              subtitle: 'Closing × 2026 Rate',
               accentColor: AppColors.info,
               icon: Icons.account_balance_wallet_outlined,
             ),
@@ -666,38 +751,55 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
           ],
         ),
         const SizedBox(height: AppSpacing.lg),
-        AppSectionCard(
-          title: 'Daily Production Progress (Last 14 Days)',
-          icon: Icons.factory_outlined,
-          child: AppBarChart(
-            barAreaHeight: 150,
-            minItemWidth: 46,
-            data: a.dailyProduction
-                .map((e) => ChartDatum(
-                      label: e.key,
-                      value: e.value.toDouble(),
-                      valueText: e.value > 0 ? '${e.value}' : '',
-                      color: AppColors.profit,
-                    ))
-                .toList(),
-          ),
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        AppSectionCard(
-          title: 'Daily Orders / Sales Progress (Last 14 Days)',
-          icon: Icons.shopping_bag_outlined,
-          child: AppBarChart(
-            barAreaHeight: 150,
-            minItemWidth: 46,
-            data: a.dailyOrders
-                .map((e) => ChartDatum(
-                      label: e.key,
-                      value: e.value.toDouble(),
-                      valueText: e.value > 0 ? '${e.value}' : '',
-                      color: AppColors.info,
-                    ))
-                .toList(),
-          ),
+        ResponsiveGrid(
+          minItemWidth: 420,
+          maxColumns: 2,
+          children: [
+            AppSectionCard(
+              title: 'Daily Production (Last 14 Days)',
+              icon: Icons.factory_outlined,
+              child: hasProd
+                  ? AppBarChart(
+                      barAreaHeight: 150,
+                      minItemWidth: 38,
+                      data: a.dailyProduction
+                          .map((e) => ChartDatum(
+                                label: e.key,
+                                value: e.value.toDouble(),
+                                valueText: e.value > 0 ? '${e.value}' : '',
+                                color: AppColors.profit,
+                              ))
+                          .toList(),
+                    )
+                  : const AppEmptyState(
+                      icon: Icons.bar_chart_outlined,
+                      title: 'No Production Yet',
+                      message: 'Fresh Inward add karte hi yahan 14-day progress bars dikhengi.',
+                    ),
+            ),
+            AppSectionCard(
+              title: 'Daily Orders / Sales (Last 14 Days)',
+              icon: Icons.shopping_bag_outlined,
+              child: hasOrders
+                  ? AppBarChart(
+                      barAreaHeight: 150,
+                      minItemWidth: 38,
+                      data: a.dailyOrders
+                          .map((e) => ChartDatum(
+                                label: e.key,
+                                value: e.value.toDouble(),
+                                valueText: e.value > 0 ? '${e.value}' : '',
+                                color: AppColors.info,
+                              ))
+                          .toList(),
+                    )
+                  : const AppEmptyState(
+                      icon: Icons.show_chart_outlined,
+                      title: 'No Orders Yet',
+                      message: 'Sales entries add karte hi yahan daily order bars dikhengi.',
+                    ),
+            ),
+          ],
         ),
         const SizedBox(height: AppSpacing.lg),
         AppSectionCard(
@@ -757,6 +859,53 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _FolderTile extends StatelessWidget {
+  final String name;
+  final String path;
+  final String desc;
+  final AppStatusTone tone;
+  final IconData icon;
+
+  const _FolderTile({
+    required this.name,
+    required this.path,
+    required this.desc,
+    required this.tone,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 16),
+              const SizedBox(width: 6),
+              AppStatusBadge(label: name, tone: tone),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(path, style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text(
+            desc,
+            style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ),
+        ],
+      ),
     );
   }
 }
