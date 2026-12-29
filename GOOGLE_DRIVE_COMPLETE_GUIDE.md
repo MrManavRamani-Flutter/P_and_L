@@ -84,7 +84,7 @@ Yeh guide **Step-by-Step** batati hai ki naya Gmail account banane se lekar **4 
 - **Application type:** `Desktop app`
 - **Name:** `OM-MAVTAR-Desktop`
 - **Client ID:** `1090999806977-b95ob8gfh3q5f340d1sj4vdh57tbvst6.apps.googleusercontent.com`
-- **Client Secret:** *Popup se Download JSON karke securely Mac ke Downloads folder mein save kiya (kabhi Git/doc mein paste mat karein).*
+- **Client Secret:** *Popup se Download JSON karke securely `/Users/manavramani/Desktop/P_and_L/main_doc/` folder mein save kiya (Git repo ke bahar — kabhi Git/doc mein paste mat karein).*
 - Local JSON filename:
   `client_secret_1090999806977-b95ob8gfh3q5f340d1sj4vdh57tbvst6.apps.googleusercontent.com.json`
 
@@ -162,7 +162,7 @@ Local Mac par Desktop app build karte waqt keys JSON file se direct inject hoti 
 python3 - <<'EOF'
 import json, subprocess
 
-path = "/Users/manavramani/Downloads/client_secret_1090999806977-b95ob8gfh3q5f340d1sj4vdh57tbvst6.apps.googleusercontent.com.json"
+path = "/Users/manavramani/Desktop/P_and_L/main_doc/client_secret_1090999806977-b95ob8gfh3q5f340d1sj4vdh57tbvst6.apps.googleusercontent.com.json"
 data = json.load(open(path))["installed"]
 cmd = [
     "/Users/manavramani/flutter/bin/flutter",
@@ -205,3 +205,21 @@ Aapke setup session ke dauran confirm kiye gaye key screens:
 | 7 | `OAuth client created` (`OM-MAVTAR-iOS`) → `GIDClientID` + URL scheme added to `Info.plist` | ✅ |
 | 8 | `Clients` table showing all 3 clients (`OM-MAVTAR-iOS`, `OM-MAVTAR-Android`, `OM-MAVTAR-Desktop`) | ✅ |
 | 9 | Notifications bell confirming `Enable service: drive.googleapis.com` & `Create Project: OM-MAVTAR-Backup` | ✅ |
+
+---
+
+## Saved Credential Files (`main_doc/` — Outside Git Repo)
+
+Aapki saari downloaded Google backup aur OAuth files safely **`/Users/manavramani/Desktop/P_and_L/main_doc/`** folder mein stored hain (yeh folder Git repo `embroidery_pro/` ke bahar hai, isliye GitHub par push nahi hoga):
+
+| # | File Name | Purpose |
+|---|---|---|
+| 1 | `Backup-codes-ommavtar.backup.txt` | `ommavtar.backup@gmail.com` 2FA Backup Recovery Codes *(Ultra Secret — safe offline backup rakhein)* |
+| 2 | `client_secret_1090999806977-b95ob8gfh3q5f340d1sj4vdh57tbvst6.apps.googleusercontent.com.json` | **Desktop OAuth JSON** (`OM-MAVTAR-Desktop` — Windows & macOS builds ke liye) |
+| 3 | `client_secret_1090999806977-h73ain6fudsog829el6ih6a17ir9mv36.apps.googleusercontent.com.json` | **Android OAuth JSON** (`OM-MAVTAR-Android` — `com.example.embroidery_pro`) |
+| 4 | `client_1090999806977-92f29l6gvrd1i1mam1cgni3dlgeptn3d.apps.googleusercontent.com.plist` | **iOS OAuth Plist** (`OM-MAVTAR-iOS` — `com.example.embroideryPro`) |
+| 5 | `GOOGLE_DRIVE_COMPLETE_GUIDE.md` | Yeh complete step-by-step setup guide |
+
+> **Reminder:** In 4 credential files ko **kabhi bhi** `embroidery_pro/` Git folder ke andar move ya commit mat karna.
+
+
