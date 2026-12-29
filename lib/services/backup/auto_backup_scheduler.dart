@@ -191,6 +191,7 @@ class AutoBackupScheduler {
       'silai_lots',
       'emb_programs',
       'monthly_stock_snapshots',
+      'production_manager_docs',
     ];
     for (final t in tables) {
       try {
@@ -322,6 +323,7 @@ class AutoBackupScheduler {
       'silai_programs',
       'emb_programs',
       'monthly_stock_snapshots',
+      'production_manager_docs',
     ];
     for (final t in tables) {
       try {

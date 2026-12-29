@@ -124,6 +124,7 @@ class MergeEngine {
       ['monthly_stock_snapshots', 'snapshot_uuid', 'closed_at'],
       ['device_profiles', 'device_id', 'updated_at'],
       ['audit_logs', 'audit_uuid', 'created_at'],
+      ['production_manager_docs', 'doc_key', 'updated_at'],
     ];
 
     try {
@@ -155,6 +156,15 @@ class MergeEngine {
                 record_id TEXT NOT NULL,
                 summary TEXT NOT NULL,
                 created_at TEXT NOT NULL
+              )
+            ''');
+          } else if (table == 'production_manager_docs') {
+            await txn.execute('''
+              CREATE TABLE IF NOT EXISTS production_manager_docs (
+                doc_key TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                device_id TEXT NOT NULL,
+                updated_at TEXT NOT NULL
               )
             ''');
           }

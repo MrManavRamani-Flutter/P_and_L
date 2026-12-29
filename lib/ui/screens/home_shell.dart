@@ -11,6 +11,7 @@ import 'emb_screen.dart';
 import 'inventory_screen.dart';
 import 'inward_sales_screen.dart';
 import 'monthly_cycle_screen.dart';
+import 'production_manager_screen.dart';
 import 'profile_screen.dart';
 import 'settings_screen.dart';
 import 'silai_screen.dart';
@@ -75,7 +76,7 @@ class _HomeShellState extends State<HomeShell> {
   void _openBackupSettings() {
     setState(() {
       _settingsInitialTab = 2; // Backup tab inside Settings
-      _selectedIndex = 6;
+      _selectedIndex = 7;
     });
   }
 
@@ -111,6 +112,11 @@ class _HomeShellState extends State<HomeShell> {
       label: 'EMB',
     ),
     NavigationDestination(
+      icon: Icon(Icons.factory_outlined),
+      selectedIcon: Icon(Icons.factory),
+      label: 'Production',
+    ),
+    NavigationDestination(
       icon: Icon(Icons.calendar_month_outlined),
       selectedIcon: Icon(Icons.calendar_month),
       label: 'Monthly',
@@ -133,8 +139,9 @@ class _HomeShellState extends State<HomeShell> {
       1 => const InwardSalesScreen(),
       2 => const SilaiScreen(),
       3 => const EmbScreen(),
-      4 => const MonthlyCycleScreen(),
-      5 => const DataPreviewScreen(),
+      4 => const ProductionManagerScreen(),
+      5 => const MonthlyCycleScreen(),
+      6 => const DataPreviewScreen(),
       _ => SettingsScreen(
           key: ValueKey('settings_tab_$_settingsInitialTab'),
           onLockNow: widget.onLockNow,
