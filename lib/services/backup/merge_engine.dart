@@ -123,6 +123,7 @@ class MergeEngine {
       ['emb_programs', 'emb_uuid', 'updated_at'],
       ['monthly_stock_snapshots', 'snapshot_uuid', 'closed_at'],
       ['device_profiles', 'device_id', 'updated_at'],
+      ['audit_logs', 'audit_uuid', 'created_at'],
     ];
 
     try {
@@ -131,6 +132,32 @@ class MergeEngine {
           final table = spec[0];
           final pk = spec[1];
           final tsCol = spec[2];
+          if (table == 'device_profiles') {
+            await txn.execute('''
+              CREATE TABLE IF NOT EXISTS device_profiles (
+                device_id TEXT PRIMARY KEY,
+                user_name TEXT NOT NULL,
+                phone_number TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+              )
+            ''');
+          } else if (table == 'audit_logs') {
+            await txn.execute('''
+              CREATE TABLE IF NOT EXISTS audit_logs (
+                audit_uuid TEXT PRIMARY KEY,
+                user_name TEXT NOT NULL,
+                device_id TEXT NOT NULL,
+                action TEXT NOT NULL,
+                table_name TEXT NOT NULL,
+                record_id TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                created_at TEXT NOT NULL
+              )
+            ''');
+          }
           List<Map<String, Object?>> incomingRows;
           try {
             incomingRows = await extDb.query(table);

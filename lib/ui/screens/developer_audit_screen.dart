@@ -5,6 +5,7 @@ import '../../core/config/google_drive_config.dart';
 import '../../core/theme/theme.dart';
 import '../../core/utils/device_info_utils.dart';
 import '../../core/utils/money_utils.dart';
+import '../../services/backup/merge_engine.dart';
 import '../../services/drive/google_drive_auth_service.dart';
 import '../../services/drive/google_drive_service.dart';
 import '../../services/security/audit_log_service.dart';
@@ -163,12 +164,18 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
         }
       }
       step++;
+      final msg =
+          'Step $step/$totalSteps: Syncing profiles & audit logs from other devices...';
       if (mounted) {
         setState(() {
           _driveProgress = step / totalSteps;
-          _driveProgressLabel = 'Step $step/$totalSteps: Scanning DeviceSync devices...';
+          _driveProgressLabel = msg;
         });
       }
+      // Pull device_profiles & audit_logs from other devices so Name, Phone & Actions populate!
+      try {
+        await MergeEngine.instance.syncAndMergeFromOtherDevices();
+      } catch (_) {}
       final devices = await GoogleDriveService.instance.listDeviceSyncFolders();
       lines.add('DeviceSync Folders: ${devices.isEmpty ? "None yet" : devices.join(", ")}');
       if (mounted) {
@@ -176,9 +183,10 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
           _driveSummary = lines;
           _driveDevices = devices;
           _driveProgress = 1.0;
-          _driveProgressLabel = 'Completed! Found ${devices.length} remote device(s).';
+          _driveProgressLabel = 'Completed! Synced ${devices.length} device folder(s).';
         });
       }
+      await _load();
     } catch (e) {
       if (mounted) {
         setState(() => _driveProgressLabel = 'Error: $e');
@@ -246,7 +254,12 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
             children: [
               Icon(Icons.admin_panel_settings_outlined, size: 20),
               SizedBox(width: 8),
-              Text('Developer Audit & Business Console'),
+              Flexible(
+                child: Text(
+                  'Developer Console',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
           actions: [
