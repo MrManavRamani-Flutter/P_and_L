@@ -399,6 +399,8 @@ class AutoBackupScheduler {
           backupType: 'device_sync',
           uploadToDrive: true,
         );
+        // 4. Clean human-readable users directory manifest on Drive (NO PINs/passwords!)
+        await AuditLogService.instance.uploadUsersDirectoryToDrive();
         await BackupService.instance.flushOfflineQueue();
       }
 

@@ -9,10 +9,12 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/config/google_drive_config.dart';
 import '../../core/constants/db_constants.dart';
 import '../../core/utils/date_utils.dart';
 import '../../core/utils/device_info_utils.dart';
 import '../../data/database/app_database.dart';
+import '../drive/google_drive_service.dart';
 
 class AuditLogEntry {
   final String auditUuid;
@@ -320,6 +322,45 @@ class AuditLogService {
     await _ensureTable(db);
     final rows = await db.query('device_profiles', orderBy: 'last_seen_at DESC');
     return rows.map(DeviceProfileRecord.fromMap).toList();
+  }
+
+  /// Uploads a clean, human-readable `users_directory.json` (NO passwords/PINs!)
+  /// into `EmbroideryProductionBackups/Logs/` so all users' details are always
+  /// visible directly inside Google Drive too.
+  Future<void> uploadUsersDirectoryToDrive() async {
+    try {
+      final profiles = await getDeviceProfiles();
+      final logs = await getRecentLogs(limit: 500);
+      final actionCounts = <String, int>{};
+      for (final l in logs) {
+        actionCounts[l.deviceId] = (actionCounts[l.deviceId] ?? 0) + 1;
+      }
+      final payload = {
+        'updated_at': AppDateUtils.nowIsoUtc(),
+        'total_users_devices': profiles.length,
+        'users': profiles
+            .map((u) => {
+                  'device_id': u.deviceId,
+                  'user_name': u.userName,
+                  'phone_number': u.phoneNumber,
+                  'platform': u.platform,
+                  'first_seen_at': u.firstSeenAt,
+                  'last_seen_at': u.lastSeenAt,
+                  'total_logged_actions': actionCounts[u.deviceId] ?? 0,
+                })
+            .toList(),
+      };
+      final baseDir = await AppDatabase.instance.getAppStorageDir();
+      final f = File(p.join(baseDir.path, 'users_directory.json'));
+      await f.writeAsString(const JsonEncoder.withIndent('  ').convert(payload), flush: true);
+      await GoogleDriveService.instance.uploadOrReplaceFile(
+        localFile: f,
+        folderSegments: const [GoogleDriveConfig.logsFolder],
+        remoteFileName: 'users_directory.json',
+      );
+    } catch (_) {
+      // Never block main backup if optional manifest upload fails offline.
+    }
   }
 
   /// Owner-only private device nicknames — stored ONLY inside `dev_owner_gate.json`
