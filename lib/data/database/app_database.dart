@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../../core/constants/db_constants.dart';
 import '../../core/utils/date_utils.dart';
 import '../../core/utils/device_info_utils.dart';
+import 'database_migrations.dart';
 import 'database_schema.dart';
 
 /// Cross-platform SQLite Live Database Manager.
@@ -100,30 +101,15 @@ class AppDatabase {
         await db.execute('PRAGMA busy_timeout = 5000;');
       },
       onCreate: (db, version) async {
-        for (final sql in DatabaseSchema.createStatements) {
-          await db.execute(sql);
-        }
-        for (final sql in DatabaseSchema.part1StockStatements) {
-          await db.execute(sql);
-        }
+        await DatabaseMigrations.ensureBaselineTablesAndColumns(db);
         await _seedDefaults(db);
       },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        await DatabaseMigrations.runMigrations(db, oldVersion, newVersion);
+      },
       onOpen: (db) async {
-        // Safety net: ensure all tables exist even on older pre-release local DB files.
-        for (final sql in DatabaseSchema.createStatements) {
-          await db.execute(sql);
-        }
-        for (final sql in DatabaseSchema.part1StockStatements) {
-          await db.execute(sql);
-        }
-        // Safe non-destructive migration for Repairing Qty column in Silai Program.
-        try {
-          await db.execute(
-            'ALTER TABLE silai_programs ADD COLUMN repairing_qty INTEGER NOT NULL DEFAULT 0;',
-          );
-        } catch (_) {
-          // Column already exists — safe no-op.
-        }
+        // Safety net: ensure all tables & columns exist even on older local DB files.
+        await DatabaseMigrations.ensureBaselineTablesAndColumns(db);
       },
     );
     return _db!;

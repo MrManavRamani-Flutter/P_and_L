@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/config/app_config.dart';
 import '../../core/config/google_drive_config.dart';
 import '../../core/constants/db_constants.dart';
 import '../../core/utils/date_utils.dart';
@@ -78,6 +79,8 @@ class BackupService {
       'file_name': fileName,
       'size_bytes': sizeBytes,
       'sha256': checksum,
+      'app_version': AppConfig.appVersion,
+      'schema_version': DbConstants.dbVersion,
       'created_at': now.toUtc().toIso8601String(),
     }));
 

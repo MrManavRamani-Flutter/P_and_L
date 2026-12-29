@@ -10,6 +10,7 @@ import '../../core/constants/db_constants.dart';
 import '../../core/utils/date_utils.dart';
 import '../../core/utils/device_info_utils.dart';
 import '../../data/database/app_database.dart';
+import '../../data/database/database_migrations.dart';
 import '../drive/google_drive_service.dart';
 import 'backup_service.dart';
 
@@ -128,46 +129,15 @@ class MergeEngine {
     ];
 
     try {
+      await DatabaseMigrations.ensureBaselineTablesAndColumns(liveDb);
       await liveDb.transaction((txn) async {
         for (final spec in mergeSpecs) {
           final table = spec[0];
           final pk = spec[1];
           final tsCol = spec[2];
-          if (table == 'device_profiles') {
-            await txn.execute('''
-              CREATE TABLE IF NOT EXISTS device_profiles (
-                device_id TEXT PRIMARY KEY,
-                user_name TEXT NOT NULL,
-                phone_number TEXT NOT NULL,
-                platform TEXT NOT NULL,
-                first_seen_at TEXT NOT NULL,
-                last_seen_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-              )
-            ''');
-          } else if (table == 'audit_logs') {
-            await txn.execute('''
-              CREATE TABLE IF NOT EXISTS audit_logs (
-                audit_uuid TEXT PRIMARY KEY,
-                user_name TEXT NOT NULL,
-                device_id TEXT NOT NULL,
-                action TEXT NOT NULL,
-                table_name TEXT NOT NULL,
-                record_id TEXT NOT NULL,
-                summary TEXT NOT NULL,
-                created_at TEXT NOT NULL
-              )
-            ''');
-          } else if (table == 'production_manager_docs') {
-            await txn.execute('''
-              CREATE TABLE IF NOT EXISTS production_manager_docs (
-                doc_key TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                device_id TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-              )
-            ''');
-          }
+          final liveColumns = await DatabaseMigrations.getTableColumns(txn, table);
+          if (liveColumns.isEmpty) continue;
+
           List<Map<String, Object?>> incomingRows;
           try {
             incomingRows = await extDb.query(table);
@@ -175,7 +145,14 @@ class MergeEngine {
             continue; // Table absent in older backup schema
           }
 
-          for (final incoming in incomingRows) {
+          for (final rawIncoming in incomingRows) {
+            // Filter incoming keys to columns present in the live DB table so:
+            // - Old v1 backups merge cleanly into newer v2/v3 apps (defaults fill new cols)
+            // - Newer v2 backups never crash an older v1 app on unknown columns
+            final incoming = <String, Object?>{
+              for (final e in rawIncoming.entries)
+                if (liveColumns.contains(e.key)) e.key: e.value,
+            };
             final id = incoming[pk] as String?;
             if (id == null || id.isEmpty) continue;
             final existingRows = await txn.query(
