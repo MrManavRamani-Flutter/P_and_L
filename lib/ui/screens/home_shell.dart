@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import '../../core/strings/strings.dart';
 import '../../core/theme/theme.dart';
 import '../../services/backup/auto_backup_scheduler.dart';
 import '../../services/branding/app_branding_service.dart';
 import '../../services/security/audit_log_service.dart';
-import '../widgets/widgets.dart';
+import 'backup_notifications_screen.dart';
 import 'data_preview_screen.dart';
 import 'emb_screen.dart';
 import 'inventory_screen.dart';
@@ -80,152 +79,12 @@ class _HomeShellState extends State<HomeShell> {
     });
   }
 
-  String _formatIsoShort(String? iso) {
-    if (iso == null || iso.isEmpty) return 'Never backed up yet';
-    final dt = DateTime.tryParse(iso)?.toLocal();
-    if (dt == null) return iso;
-    return DateFormat('dd MMM, hh:mm a').format(dt);
-  }
-
-  Future<void> _showBackupNotificationsDialog() async {
-    final sched = AutoBackupScheduler.instance;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.notifications_outlined, size: 20),
-            SizedBox(width: 8),
-            Text('Backup Status & Notifications'),
-          ],
+  void _showBackupNotificationsDialog() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BackupNotificationsScreen(
+          onOpenBackupSettings: _openBackupSettings,
         ),
-        content: SizedBox(
-          width: 440,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ValueListenableBuilder<bool>(
-                  valueListenable: sched.connectedNotifier,
-                  builder: (_, connected, __) => AppInfoBanner(
-                    title: connected ? 'Google Drive Connected' : 'Google Drive Not Connected',
-                    message: connected
-                        ? 'Cloud backup & multi-device sync ready hain.'
-                        : 'Cloud backup on karne ke liye Backup tab mein connect karein.',
-                    tone: connected ? AppStatusTone.success : AppStatusTone.warning,
-                    icon: connected ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                ValueListenableBuilder<String?>(
-                  valueListenable: sched.lastBackupAtNotifier,
-                  builder: (_, lastAt, __) => AppStatRow(
-                    label: 'Last Backup',
-                    value: _formatIsoShort(lastAt),
-                  ),
-                ),
-                ValueListenableBuilder<int>(
-                  valueListenable: sched.intervalHoursNotifier,
-                  builder: (_, hrs, __) => AppStatRow(
-                    label: 'Auto-Backup Schedule',
-                    value: hrs == 0 ? 'Manual Only' : 'Every $hrs hour${hrs == 1 ? "" : "s"}',
-                  ),
-                ),
-                const Divider(height: 20),
-                const Text(
-                  'Recent Notifications',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                ),
-                const SizedBox(height: 8),
-                ValueListenableBuilder<List<BackupNotificationItem>>(
-                  valueListenable: sched.notificationsNotifier,
-                  builder: (_, items, __) {
-                    if (items.isEmpty) {
-                      return Text(
-                        'Abhi koi backup activity log nahi hai.',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                        ),
-                      );
-                    }
-                    return Column(
-                      children: items.take(8).map((n) {
-                        final color = n.isError
-                            ? AppColors.loss
-                            : n.isSuccess
-                                ? AppColors.profit
-                                : AppColors.info;
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(
-                                n.isError
-                                    ? Icons.error_outline
-                                    : n.isSuccess
-                                        ? Icons.check_circle_outline
-                                        : Icons.info_outline,
-                                size: 16,
-                                color: color,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${n.title} • ${DateFormat('hh:mm a').format(n.time)}',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                    Text(
-                                      n.detail,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton.icon(
-            icon: const Icon(Icons.backup_outlined, size: 16),
-            label: const Text('Backup Now'),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              sched.runBackupIfChanged(reason: 'Header Quick Backup');
-            },
-          ),
-          TextButton.icon(
-            icon: const Icon(Icons.settings_outlined, size: 16),
-            label: const Text('Open Backup Settings'),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              _openBackupSettings();
-            },
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Close'),
-          ),
-        ],
       ),
     );
   }
