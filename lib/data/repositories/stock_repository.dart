@@ -171,12 +171,16 @@ class StockRepository {
       'WHERE is_deleted = 0 GROUP BY sku_code',
       [],
     );
-    final silaiLotsBySku = await _sumMap(
+    final silaiPendingMap = await _sumMap(
       db,
-      'SELECT p.sku_code AS sku_code, COALESCE(SUM(l.received_qty), 0) AS total '
-      'FROM ${SilaiProgram.tableName} p '
-      'LEFT JOIN ${SilaiLot.tableName} l ON l.silai_uuid = p.silai_uuid AND l.is_deleted = 0 '
-      'WHERE p.is_deleted = 0 GROUP BY p.sku_code',
+      'SELECT sku_code, SUM(CASE WHEN qty - recv > 0 THEN qty - recv ELSE 0 END) AS total '
+      'FROM ('
+      '  SELECT p.sku_code AS sku_code, p.qty AS qty, COALESCE(SUM(l.received_qty), 0) AS recv '
+      '  FROM ${SilaiProgram.tableName} p '
+      '  LEFT JOIN ${SilaiLot.tableName} l ON l.silai_uuid = p.silai_uuid AND l.is_deleted = 0 '
+      '  WHERE p.is_deleted = 0 '
+      '  GROUP BY p.silai_uuid, p.sku_code, p.qty'
+      ') GROUP BY sku_code',
       [],
     );
     final embIssueMap = await _sumMap(
@@ -200,10 +204,7 @@ class StockRepository {
       final prevOut = prevSaleMap[code] ?? 0;
       final last30 = last30Map[code] ?? 0;
       final silaiTotal = silaiTotalMap[code] ?? 0;
-      final silaiPend = InventoryFormulas.silaiPending(
-        givenQty: silaiTotal,
-        totalLotsReceived: silaiLotsBySku[code] ?? 0,
-      );
+      final silaiPend = silaiPendingMap[code] ?? 0;
       final embTotal = embIssueMap[code] ?? 0;
       final embPend = InventoryFormulas.embPending(
         issueQty: embTotal,

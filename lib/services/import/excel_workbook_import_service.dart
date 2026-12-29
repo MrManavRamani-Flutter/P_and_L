@@ -652,21 +652,44 @@ class ExcelWorkbookImportService {
             final chCols = <({int col, String date, String channel})>[];
             for (var c = iSku + 1; c < headers.length; c++) {
               final cellVal = c < dateRow.length ? dateRow[c]?.value : null;
+              bool parsedDateHere = false;
               if (cellVal is DateCellValue) {
                 activeDate =
                     '${cellVal.year.toString().padLeft(4, "0")}-${cellVal.month.toString().padLeft(2, "0")}-${cellVal.day.toString().padLeft(2, "0")}';
+                parsedDateHere = true;
               } else if (cellVal is DateTimeCellValue) {
                 activeDate =
                     '${cellVal.year.toString().padLeft(4, "0")}-${cellVal.month.toString().padLeft(2, "0")}-${cellVal.day.toString().padLeft(2, "0")}';
+                parsedDateHere = true;
+              } else if (cellVal is IntCellValue || cellVal is DoubleCellValue) {
+                final serial = cellVal is IntCellValue
+                    ? cellVal.value
+                    : (cellVal as DoubleCellValue).value.round();
+                if (serial >= 40000 && serial <= 65000) {
+                  final dt = DateTime(1899, 12, 30).add(Duration(days: serial));
+                  activeDate = AppDateUtils.toIsoDate(dt);
+                  parsedDateHere = true;
+                }
               } else {
                 final rawDate = _cellStr(dateRow, c);
                 if (rawDate.isNotEmpty) {
-                  final parsed = DateTime.tryParse(rawDate);
-                  if (parsed != null) {
-                    activeDate = AppDateUtils.toIsoDate(parsed);
+                  final serial = int.tryParse(rawDate);
+                  if (serial != null && serial >= 40000 && serial <= 65000) {
+                    final dt = DateTime(1899, 12, 30).add(Duration(days: serial));
+                    activeDate = AppDateUtils.toIsoDate(dt);
+                    parsedDateHere = true;
                   } else {
-                    final mIso = RegExp(r'(\d{4}-\d{2}-\d{2})').firstMatch(rawDate);
-                    if (mIso != null) activeDate = mIso.group(1)!;
+                    final parsed = DateTime.tryParse(rawDate);
+                    if (parsed != null) {
+                      activeDate = AppDateUtils.toIsoDate(parsed);
+                      parsedDateHere = true;
+                    } else {
+                      final mIso = RegExp(r'(\d{4}-\d{2}-\d{2})').firstMatch(rawDate);
+                      if (mIso != null) {
+                        activeDate = mIso.group(1)!;
+                        parsedDateHere = true;
+                      }
+                    }
                   }
                 }
               }
@@ -676,7 +699,7 @@ class ExcelWorkbookImportService {
                 // Advance fallback date to next day block after each "total sales" column!
                 dayBlockIndex++;
                 final nextDay = dayBlockIndex + 1;
-                if (nextDay <= 31 && (c + 1 >= dateRow.length || _cellStr(dateRow, c + 1).isEmpty)) {
+                if (nextDay <= 31 && !parsedDateHere) {
                   activeDate =
                       '${sheetYear.toString().padLeft(4, "0")}-${sheetMonth.toString().padLeft(2, "0")}-${nextDay.toString().padLeft(2, "0")}';
                 }
