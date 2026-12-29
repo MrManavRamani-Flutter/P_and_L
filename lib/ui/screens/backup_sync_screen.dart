@@ -236,7 +236,7 @@ class _BackupSyncScreenState extends State<BackupSyncScreen> {
                                 );
                                 return didBackup
                                     ? 'New changes backed up & uploaded to Google Drive!'
-                                    : 'No new changes found — duplicate backup skipped!';
+                                    : sched.statusNotifier.value;
                               }),
                     ),
                     AppSecondaryButton(

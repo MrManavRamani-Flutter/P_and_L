@@ -288,7 +288,32 @@ class AutoBackupScheduler {
     await checkForRemoteBackups();
   }
 
-  /// Smart backup: skips completely if NO data changed since last backup!
+  /// Counts total operational records across all Part 1 tables.
+  /// Used as an Empty-DB Safety Guard so blank fresh installs never upload
+  /// useless 0-record backups to Google Drive!
+  Future<int> countTotalBusinessRecords() async {
+    final db = await AppDatabase.instance.database;
+    var total = 0;
+    const tables = [
+      'skus',
+      'stock_movements',
+      'portal_sales',
+      'silai_programs',
+      'emb_programs',
+      'monthly_stock_snapshots',
+    ];
+    for (final t in tables) {
+      try {
+        final rows = await db.rawQuery('SELECT COUNT(*) AS cnt FROM $t');
+        total += (rows.first['cnt'] as num?)?.toInt() ?? 0;
+      } catch (_) {}
+    }
+    return total;
+  }
+
+  /// Smart backup:
+  /// 1. **Empty-DB Safety Guard:** NEVER uploads a 0-record blank DB!
+  /// 2. **Change-Detection Fingerprint:** Skips duplicate backup if NO data changed!
   /// Returns `true` if a new backup was taken, `false` if skipped.
   Future<bool> runBackupIfChanged({
     String reason = 'Auto Check',
@@ -297,6 +322,15 @@ class AutoBackupScheduler {
     if (_isRunning) return false;
     _isRunning = true;
     try {
+      final totalRecords = await countTotalBusinessRecords();
+      if (totalRecords == 0) {
+        final msg =
+            '$reason: Abhi 0 records hain — empty backup block kar diya gaya (existing Drive backups 100% safe hain!).';
+        statusNotifier.value = msg;
+        _addNotice('Empty Backup Blocked (Safe Guard)', msg);
+        return false;
+      }
+
       final currentFp = await computeDataFingerprint();
       final lastFp = await _readSetting(_kLastFingerprint);
 
