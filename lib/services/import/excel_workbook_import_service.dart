@@ -252,7 +252,9 @@ class ExcelWorkbookImportService {
       } else if (name.contains('silai')) {
         final iProDate = colOf(['pro date']);
         final iProNo = colOf(['pro no']);
-        final iSku = colOf(['sku']);
+        // Use LAST exact 'sku' column so we grab Col K (real rows), NOT Col A (summary table)!
+        final lastSku = headers.lastIndexWhere((h) => h == 'sku');
+        final iSku = lastSku >= 0 ? lastSku : colOf(['sku']);
         final iQty = colOf(['given qty', 'qty']);
         if (iSku < 0 || iQty < 0) continue;
         for (var r = headerIdx + 1; r < rows.length; r++) {
@@ -269,9 +271,14 @@ class ExcelWorkbookImportService {
         }
       } else if (name.contains('emb')) {
         final iDate = colOf(['issue date', 'date']);
-        final iCh = colOf(['challan']);
-        final iSku = colOf(['sku']);
+        final iCh = colOf(['challan', 'c.h', 'ch no']);
+        final iColour = colOf(['colour', 'color']);
         final iIssue = colOf(['issue piece', 'issue qty']);
+        // In reference Excel, Col E (right after ISSUE DATE / before COLOUR) is blank-header SKU!
+        final blankSku = (iDate >= 0 && iDate + 1 < headers.length && headers[iDate + 1].isEmpty)
+            ? iDate + 1
+            : (iColour > 0 && headers[iColour - 1].isEmpty ? iColour - 1 : -1);
+        final iSku = blankSku >= 0 ? blankSku : colOf(['sku']);
         if (iSku < 0 || iIssue < 0) continue;
         for (var r = headerIdx + 1; r < rows.length; r++) {
           final sku = _cellStr(rows[r], iSku).toUpperCase();
@@ -526,18 +533,31 @@ class ExcelWorkbookImportService {
           }
         } else if (name.contains('silai')) {
           final iProDate = colOf(['pro date']);
-          final iGivenDate = colOf(['given date']);
+          final iGivenDate = colOf(['given date', 'given to party']);
           final iProNo = colOf(['pro no']);
           final iParty = colOf(['party']);
           final iPrio = colOf(['priority']);
           final iTime = colOf(['timeline']);
-          final iSku = colOf(['sku']);
+          // Use LAST exact 'sku' column so we grab Col K (real rows), NOT Col A (summary table)!
+          final lastSku = headers.lastIndexWhere((h) => h == 'sku');
+          final iSku = lastSku >= 0 ? lastSku : colOf(['sku']);
           final iQty = colOf(['given qty', 'qty']);
           final iRecv = colOf(['total received', 'received']);
           final iLastLotDate = colOf(['last lot date']);
           final iRep = colOf(['repair']);
           final iNotes = colOf(['note', 'remark']);
           if (iSku < 0 || iQty < 0) continue;
+
+          // Detect ALL LOT N / DATE N column pairs (reference Excel has up to 22 lots!)
+          final lotCols = <({int lotNo, int qtyCol, int dateCol})>[];
+          for (var c = 0; c < headers.length; c++) {
+            final m = RegExp(r'^lot\s*(\d+)$').firstMatch(headers[c]);
+            if (m != null) {
+              final lNo = int.tryParse(m.group(1)!) ?? (lotCols.length + 1);
+              final dCol = (c + 1 < headers.length && headers[c + 1].contains('date')) ? c + 1 : -1;
+              lotCols.add((lotNo: lNo, qtyCol: c, dateCol: dCol));
+            }
+          }
 
           for (var r = headerIdx + 1; r < rows.length; r++) {
             await tick(entry.key);
@@ -579,36 +599,86 @@ class ExcelWorkbookImportService {
             );
             silaiCount++;
 
-            final recvQty = _cellInt(row, iRecv);
-            if (recvQty > 0) {
-              final lotDate = iLastLotDate >= 0 && _cellStr(row, iLastLotDate).isNotEmpty
-                  ? _normDate(_cellStr(row, iLastLotDate))
-                  : proD;
-              await txn.insert(
-                SilaiLot.tableName,
-                SilaiLot(
-                  lotUuid: _uuid.v4(),
-                  silaiUuid: silaiId,
-                  lotNo: 1,
-                  receivedQty: recvQty,
-                  receivedDate: lotDate,
-                  deviceId: dev,
-                  createdAt: now,
-                  updatedAt: now,
-                ).toMap(),
-              );
-              silaiLotCount++;
+            if (lotCols.isNotEmpty) {
+              var importedLots = 0;
+              for (final lc in lotCols) {
+                final lQty = _cellInt(row, lc.qtyCol);
+                if (lQty <= 0) continue;
+                final rawDate = lc.dateCol >= 0 ? _cellStr(row, lc.dateCol) : '';
+                final lDate = rawDate.isNotEmpty ? _normDate(rawDate) : proD;
+                await txn.insert(
+                  SilaiLot.tableName,
+                  SilaiLot(
+                    lotUuid: _uuid.v4(),
+                    silaiUuid: silaiId,
+                    lotNo: lc.lotNo,
+                    receivedQty: lQty,
+                    receivedDate: lDate,
+                    deviceId: dev,
+                    createdAt: now,
+                    updatedAt: now,
+                  ).toMap(),
+                );
+                silaiLotCount++;
+                importedLots++;
+              }
+              if (importedLots == 0 && iRecv >= 0) {
+                final recvQty = _cellInt(row, iRecv);
+                if (recvQty > 0) {
+                  await txn.insert(
+                    SilaiLot.tableName,
+                    SilaiLot(
+                      lotUuid: _uuid.v4(),
+                      silaiUuid: silaiId,
+                      lotNo: 1,
+                      receivedQty: recvQty,
+                      receivedDate: iLastLotDate >= 0 && _cellStr(row, iLastLotDate).isNotEmpty
+                          ? _normDate(_cellStr(row, iLastLotDate))
+                          : proD,
+                      deviceId: dev,
+                      createdAt: now,
+                      updatedAt: now,
+                    ).toMap(),
+                  );
+                  silaiLotCount++;
+                }
+              }
+            } else {
+              final recvQty = _cellInt(row, iRecv);
+              if (recvQty > 0) {
+                final lotDate = iLastLotDate >= 0 && _cellStr(row, iLastLotDate).isNotEmpty
+                    ? _normDate(_cellStr(row, iLastLotDate))
+                    : proD;
+                await txn.insert(
+                  SilaiLot.tableName,
+                  SilaiLot(
+                    lotUuid: _uuid.v4(),
+                    silaiUuid: silaiId,
+                    lotNo: 1,
+                    receivedQty: recvQty,
+                    receivedDate: lotDate,
+                    deviceId: dev,
+                    createdAt: now,
+                    updatedAt: now,
+                  ).toMap(),
+                );
+                silaiLotCount++;
+              }
             }
           }
         } else if (name.contains('emb')) {
           final iDate = colOf(['issue date', 'date']);
-          final iCh = colOf(['challan']);
-          final iPo = colOf(['po']);
-          final iSku = colOf(['sku']);
+          final iCh = colOf(['challan', 'c.h', 'ch no']);
+          final iPo = colOf(['po', 'p.o']);
           final iCol = colOf(['colour', 'color']);
+          // In reference Excel, Col E (right after ISSUE DATE / before COLOUR) is blank-header SKU!
+          final blankSku = (iDate >= 0 && iDate + 1 < headers.length && headers[iDate + 1].isEmpty)
+              ? iDate + 1
+              : (iCol > 0 && headers[iCol - 1].isEmpty ? iCol - 1 : -1);
+          final iSku = blankSku >= 0 ? blankSku : colOf(['sku']);
           final iPart = colOf(['part']);
           final iIssue = colOf(['issue piece', 'issue qty']);
-          final iRecv = colOf(['received']);
+          final iRecv = colOf(['received', 'recived']);
           final iRem = colOf(['remark', 'note']);
           if (iSku < 0 || iIssue < 0) continue;
 
