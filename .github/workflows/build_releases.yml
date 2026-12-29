@@ -57,6 +57,10 @@ jobs:
           GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
           GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: |
+          if [ -z "$GOOGLE_DESKTOP_CLIENT_ID" ] || [ -z "$GOOGLE_DESKTOP_CLIENT_SECRET" ]; then
+            echo "::error::Missing GitHub Secrets: GOOGLE_DESKTOP_CLIENT_ID and/or GOOGLE_DESKTOP_CLIENT_SECRET"
+            exit 1
+          fi
           flutter build macos --release \
             --dart-define=GOOGLE_DESKTOP_CLIENT_ID="$GOOGLE_DESKTOP_CLIENT_ID" \
             --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET="$GOOGLE_DESKTOP_CLIENT_SECRET"
@@ -82,6 +86,10 @@ jobs:
           GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
           GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: |
+          if ([string]::IsNullOrWhiteSpace($env:GOOGLE_DESKTOP_CLIENT_ID) -or [string]::IsNullOrWhiteSpace($env:GOOGLE_DESKTOP_CLIENT_SECRET)) {
+            Write-Host "::error::Missing GitHub Secrets: GOOGLE_DESKTOP_CLIENT_ID and/or GOOGLE_DESKTOP_CLIENT_SECRET"
+            exit 1
+          }
           flutter build windows --release `
             --dart-define=GOOGLE_DESKTOP_CLIENT_ID="$env:GOOGLE_DESKTOP_CLIENT_ID" `
             --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET="$env:GOOGLE_DESKTOP_CLIENT_SECRET"
