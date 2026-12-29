@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../core/config/google_drive_config.dart';
 import '../../core/theme/theme.dart';
 import '../../core/utils/device_info_utils.dart';
+import '../../core/utils/money_utils.dart';
 import '../../services/drive/google_drive_auth_service.dart';
 import '../../services/drive/google_drive_service.dart';
 import '../../services/security/audit_log_service.dart';
@@ -24,6 +25,8 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
 
   bool _loading = true;
   bool _driveLoading = false;
+  double _driveProgress = 0;
+  String _driveProgressLabel = '';
   String _actionFilter = 'ALL';
   List<AuditLogEntry> _logs = [];
   List<DeviceProfileRecord> _profiles = [];
@@ -32,6 +35,7 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
   List<Map<String, Object?>> _mergeLogs = [];
   List<Map<String, Object?>> _conflictLogs = [];
   StorageStats? _stats;
+  OwnerAnalytics? _analytics;
   List<String> _driveSummary = [];
 
   @override
@@ -55,6 +59,7 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
     final merges = await AuditLogService.instance.getMergeLogs();
     final conflicts = await AuditLogService.instance.getConflictLogs();
     final stats = await AuditLogService.instance.getStorageStats();
+    final analytics = await AuditLogService.instance.getOwnerAnalytics();
     if (!mounted) return;
     setState(() {
       _operatorCtrl.text = op;
@@ -64,6 +69,7 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
       _mergeLogs = merges;
       _conflictLogs = conflicts;
       _stats = stats;
+      _analytics = analytics;
       _loading = false;
     });
   }
@@ -117,7 +123,11 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
   }
 
   Future<void> _inspectDriveFiles() async {
-    setState(() => _driveLoading = true);
+    setState(() {
+      _driveLoading = true;
+      _driveProgress = 0.05;
+      _driveProgressLabel = 'Checking Google Drive connection...';
+    });
     try {
       final signedIn = await GoogleDriveAuthService.instance.isSignedIn();
       if (!signedIn) {
@@ -135,7 +145,16 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
         'Monthly (${now.year})': [GoogleDriveConfig.monthlyFolder, '${now.year}'],
         'Yearly': [GoogleDriveConfig.yearlyFolder],
       };
+      final totalSteps = folders.length + 1;
+      var step = 0;
       for (final entry in folders.entries) {
+        step++;
+        if (mounted) {
+          setState(() {
+            _driveProgress = step / totalSteps;
+            _driveProgressLabel = 'Step $step/$totalSteps: Scanning ${entry.key}...';
+          });
+        }
         final files = await GoogleDriveService.instance.listFilesInPath(entry.value);
         lines.add('${entry.key}: ${files.length} file(s)');
         for (final f in files.take(5)) {
@@ -143,16 +162,28 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
           lines.add('   • ${f.name} (${_fmtBytes(sz)})');
         }
       }
+      step++;
+      if (mounted) {
+        setState(() {
+          _driveProgress = step / totalSteps;
+          _driveProgressLabel = 'Step $step/$totalSteps: Scanning DeviceSync devices...';
+        });
+      }
       final devices = await GoogleDriveService.instance.listDeviceSyncFolders();
       lines.add('DeviceSync Folders: ${devices.isEmpty ? "None yet" : devices.join(", ")}');
       if (mounted) {
         setState(() {
           _driveSummary = lines;
           _driveDevices = devices;
+          _driveProgress = 1.0;
+          _driveProgressLabel = 'Completed! Found ${devices.length} remote device(s).';
         });
       }
     } catch (e) {
-      if (mounted) AppSnackbar.error(context, 'Drive check error: $e');
+      if (mounted) {
+        setState(() => _driveProgressLabel = 'Error: $e');
+        AppSnackbar.error(context, 'Drive check error: $e');
+      }
     } finally {
       if (mounted) setState(() => _driveLoading = false);
     }
@@ -208,14 +239,14 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
     }
 
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         appBar: AppBar(
           title: const Row(
             children: [
               Icon(Icons.admin_panel_settings_outlined, size: 20),
               SizedBox(width: 8),
-              Text('Developer Audit & Drive Console'),
+              Text('Developer Audit & Business Console'),
             ],
           ),
           actions: [
@@ -226,10 +257,12 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
             ),
           ],
           bottom: const TabBar(
+            isScrollable: true,
             labelColor: Colors.white,
             unselectedLabelColor: Color(0xFFCBD5E1),
             indicatorColor: Colors.white,
             tabs: [
+              Tab(icon: Icon(Icons.analytics_outlined), text: 'Analytics & P&L'),
               Tab(icon: Icon(Icons.history_outlined), text: 'Audit Log'),
               Tab(icon: Icon(Icons.devices_outlined), text: 'Devices'),
               Tab(icon: Icon(Icons.cloud_outlined), text: 'Drive & Storage'),
@@ -241,7 +274,10 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
             ? const Center(child: CircularProgressIndicator())
             : TabBarView(
                 children: [
-                  // --- TAB 1: AUDIT LOG ---
+                  // --- TAB 1: ANALYTICS, DAILY CHARTS & P&L ---
+                  _buildAnalyticsTab(),
+
+                  // --- TAB 2: AUDIT LOG ---
                   AppPageContainer(
                     title: 'User Activity Audit Trail',
                     subtitle: 'Kis user ne kab Add / Edit / Delete / Backup / Sync kiya',
@@ -379,6 +415,18 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
                         }).toList(),
                       ),
                       const SizedBox(height: AppSpacing.md),
+                      if (_driveLoading || _driveProgressLabel.isNotEmpty) ...[
+                        LinearProgressIndicator(value: _driveProgress),
+                        const SizedBox(height: 6),
+                        Text(
+                          _driveProgressLabel,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                      ],
                       AppPrimaryButton(
                         label: 'Refresh Remote Drive Devices',
                         icon: Icons.cloud_sync_outlined,
@@ -562,6 +610,153 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
                 ],
               ),
       ),
+    );
+  }
+
+  Widget _buildAnalyticsTab() {
+    final a = _analytics;
+    if (a == null) {
+      return const Center(child: Text('No analytics available.'));
+    }
+    return AppPageContainer(
+      title: 'Owner Business Analytics & P&L',
+      subtitle: 'Products, unique designs, daily progress charts, top sellers & improvement tips',
+      children: [
+        ResponsiveGrid(
+          minItemWidth: 185,
+          maxColumns: 6,
+          children: [
+            SummaryCard(
+              title: 'Total Products',
+              value: '${a.totalSkus} SKUs',
+              accentColor: AppColors.info,
+              icon: Icons.inventory_2_outlined,
+            ),
+            SummaryCard(
+              title: 'Unique Designs',
+              value: '${a.uniqueDesigns}',
+              accentColor: AppColors.navyPrimary,
+              icon: Icons.style_outlined,
+            ),
+            SummaryCard(
+              title: 'Production (Inward)',
+              value: '${a.totalProductionInward} pcs',
+              accentColor: AppColors.profit,
+              icon: Icons.factory_outlined,
+            ),
+            SummaryCard(
+              title: 'Orders (Outward)',
+              value: '${a.totalOrdersOutward} pcs',
+              accentColor: AppColors.warning,
+              icon: Icons.shopping_bag_outlined,
+            ),
+            SummaryCard(
+              title: 'Stock Val. (2026)',
+              value: MoneyUtils.formatPaise(a.stockValuation2026Paise),
+              accentColor: AppColors.info,
+              icon: Icons.account_balance_wallet_outlined,
+            ),
+            SummaryCard(
+              title: 'Est. Sales Revenue',
+              value: MoneyUtils.formatPaise(a.estimatedRevenue2026Paise),
+              subtitle: 'Sold × 2026 Rate',
+              accentColor: AppColors.profit,
+              icon: Icons.trending_up_outlined,
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        AppSectionCard(
+          title: 'Daily Production Progress (Last 14 Days)',
+          icon: Icons.factory_outlined,
+          child: AppBarChart(
+            barAreaHeight: 150,
+            minItemWidth: 46,
+            data: a.dailyProduction
+                .map((e) => ChartDatum(
+                      label: e.key,
+                      value: e.value.toDouble(),
+                      valueText: e.value > 0 ? '${e.value}' : '',
+                      color: AppColors.profit,
+                    ))
+                .toList(),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        AppSectionCard(
+          title: 'Daily Orders / Sales Progress (Last 14 Days)',
+          icon: Icons.shopping_bag_outlined,
+          child: AppBarChart(
+            barAreaHeight: 150,
+            minItemWidth: 46,
+            data: a.dailyOrders
+                .map((e) => ChartDatum(
+                      label: e.key,
+                      value: e.value.toDouble(),
+                      valueText: e.value > 0 ? '${e.value}' : '',
+                      color: AppColors.info,
+                    ))
+                .toList(),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        AppSectionCard(
+          title: 'Top Selling Products (Highest Orders)',
+          icon: Icons.emoji_events_outlined,
+          child: a.topProducts.isEmpty
+              ? const Text('Sales entries add hone ke baad top sellers yahan dikhenge.')
+              : AppDataTable(
+                  enableSearch: false,
+                  enablePagination: false,
+                  columns: const ['SKU', 'Orders (pcs)', 'Est. Revenue (2026)'],
+                  rows: a.topProducts
+                      .map((p) => [
+                            Text(p.skuCode, style: const TextStyle(fontWeight: FontWeight.w700)),
+                            AppStatusBadge(label: '${p.soldQty} pcs', tone: AppStatusTone.success),
+                            Text(MoneyUtils.formatPaise(p.revenuePaise)),
+                          ])
+                      .toList(),
+                ),
+        ),
+        if (a.topChannels.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.lg),
+          AppSectionCard(
+            title: 'Orders by Channel',
+            icon: Icons.storefront_outlined,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: a.topChannels
+                  .map((c) => AppStatusBadge(
+                        label: '${c.key}: ${c.value} pcs',
+                        tone: AppStatusTone.info,
+                      ))
+                  .toList(),
+            ),
+          ),
+        ],
+        const SizedBox(height: AppSpacing.lg),
+        AppSectionCard(
+          title: 'Smart Improvement Suggestions (Kya Improve Karein?)',
+          icon: Icons.lightbulb_outline,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: a.suggestions
+                .map((s) => Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.arrow_right, size: 18),
+                          const SizedBox(width: 4),
+                          Expanded(child: Text(s, style: const TextStyle(fontSize: 13))),
+                        ],
+                      ),
+                    ))
+                .toList(),
+          ),
+        ),
+      ],
     );
   }
 }

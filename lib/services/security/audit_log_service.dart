@@ -74,6 +74,52 @@ class DeviceProfileRecord {
       );
 }
 
+class TopProductStat {
+  final String skuCode;
+  final int soldQty;
+  final int revenuePaise;
+
+  const TopProductStat({
+    required this.skuCode,
+    required this.soldQty,
+    required this.revenuePaise,
+  });
+}
+
+class OwnerAnalytics {
+  final int totalSkus;
+  final int uniqueDesigns;
+  final int totalProductionInward;
+  final int totalOrdersOutward;
+  final int stockValuation2026Paise;
+  final int estimatedRevenue2026Paise;
+  final int outOfStockCount;
+  final int silaiPending;
+  final int embPending;
+  final List<MapEntry<String, int>> dailyProduction;
+  final List<MapEntry<String, int>> dailyOrders;
+  final List<TopProductStat> topProducts;
+  final List<MapEntry<String, int>> topChannels;
+  final List<String> suggestions;
+
+  const OwnerAnalytics({
+    required this.totalSkus,
+    required this.uniqueDesigns,
+    required this.totalProductionInward,
+    required this.totalOrdersOutward,
+    required this.stockValuation2026Paise,
+    required this.estimatedRevenue2026Paise,
+    required this.outOfStockCount,
+    required this.silaiPending,
+    required this.embPending,
+    required this.dailyProduction,
+    required this.dailyOrders,
+    required this.topProducts,
+    required this.topChannels,
+    required this.suggestions,
+  });
+}
+
 class StorageStats {
   final int liveDbBytes;
   final int externalBackupBytes;
@@ -416,6 +462,160 @@ class AuditLogService {
       externalBackupFileCount: extCount,
       externalBackupPath: extDir.path,
       tableRowCounts: counts,
+    );
+  }
+
+  /// Owner-only live business analytics: products, unique designs, production,
+  /// orders, daily 14-day progress charts, top sellers, P&L estimates & tips.
+  Future<OwnerAnalytics> getOwnerAnalytics() async {
+    final db = await AppDatabase.instance.database;
+    await _ensureTable(db);
+
+    final skuRows = await db.query('skus', where: 'is_deleted = 0');
+    final movRows = await db.query('stock_movements', where: 'is_deleted = 0');
+    final saleRows = await db.query('portal_sales', where: 'is_deleted = 0');
+    final silaiRows = await db.query('silai_programs', where: 'is_deleted = 0');
+    final lotRows = await db.query('silai_lots', where: 'is_deleted = 0');
+    final embRows = await db.query('emb_programs', where: 'is_deleted = 0');
+
+    final designs = <String>{};
+    final price26BySku = <String, int>{};
+    final openBySku = <String, int>{};
+    for (final s in skuRows) {
+      final code = ((s['sku_code'] as String?) ?? '').toUpperCase();
+      final style = ((s['style_code'] as String?) ?? '').trim();
+      designs.add(style.isNotEmpty ? style.toUpperCase() : code.split('-').first);
+      price26BySku[code] = (s['price_2026_paise'] as num?)?.toInt() ?? 0;
+      openBySku[code] = (s['opening_stock'] as num?)?.toInt() ?? 0;
+    }
+
+    int totalProd = 0;
+    final inBySku = <String, int>{};
+    final prodByDay = <String, int>{};
+    for (final m in movRows) {
+      final code = ((m['sku_code'] as String?) ?? '').toUpperCase();
+      final qty = (m['qty'] as num?)?.toInt() ?? 0;
+      final type = (m['movement_type'] as String?) ?? '';
+      final dt = (m['movement_date'] as String?) ?? '';
+      inBySku[code] = (inBySku[code] ?? 0) + qty;
+      if (type == 'fresh_inward') {
+        totalProd += qty;
+        if (dt.length >= 10) {
+          final key = dt.substring(0, 10);
+          prodByDay[key] = (prodByDay[key] ?? 0) + qty;
+        }
+      }
+    }
+
+    int totalOrders = 0;
+    int totalRevPaise = 0;
+    final soldBySku = <String, int>{};
+    final ordersByDay = <String, int>{};
+    final byChannel = <String, int>{};
+    for (final s in saleRows) {
+      final code = ((s['sku_code'] as String?) ?? '').toUpperCase();
+      final qty = (s['qty'] as num?)?.toInt() ?? 0;
+      final ch = ((s['channel'] as String?) ?? 'Offline').trim();
+      final dt = (s['sale_date'] as String?) ?? '';
+      totalOrders += qty;
+      soldBySku[code] = (soldBySku[code] ?? 0) + qty;
+      byChannel[ch] = (byChannel[ch] ?? 0) + qty;
+      totalRevPaise += qty * (price26BySku[code] ?? 0);
+      if (dt.length >= 10) {
+        final key = dt.substring(0, 10);
+        ordersByDay[key] = (ordersByDay[key] ?? 0) + qty;
+      }
+    }
+
+    int stockValPaise = 0;
+    int outOfStock = 0;
+    for (final sku in openBySku.keys) {
+      final bal = (openBySku[sku] ?? 0) + (inBySku[sku] ?? 0) - (soldBySku[sku] ?? 0);
+      if (bal <= 0) {
+        outOfStock++;
+      } else {
+        stockValPaise += bal * (price26BySku[sku] ?? 0);
+      }
+    }
+
+    // Silai pending
+    final recvBySilai = <String, int>{};
+    for (final l in lotRows) {
+      final sid = (l['silai_uuid'] as String?) ?? '';
+      recvBySilai[sid] = (recvBySilai[sid] ?? 0) + ((l['received_qty'] as num?)?.toInt() ?? 0);
+    }
+    int silaiPend = 0;
+    for (final p in silaiRows) {
+      final sid = (p['silai_uuid'] as String?) ?? '';
+      final qty = (p['qty'] as num?)?.toInt() ?? 0;
+      final pend = qty - (recvBySilai[sid] ?? 0);
+      if (pend > 0) silaiPend += pend;
+    }
+
+    // EMB pending
+    int embPend = 0;
+    for (final e in embRows) {
+      final iss = (e['issue_qty'] as num?)?.toInt() ?? 0;
+      final rec = (e['received_qty'] as num?)?.toInt() ?? 0;
+      if (iss - rec > 0) embPend += (iss - rec);
+    }
+
+    // Last 14 days sorted series
+    final now = DateTime.now();
+    final dailyProdList = <MapEntry<String, int>>[];
+    final dailyOrdList = <MapEntry<String, int>>[];
+    for (var i = 13; i >= 0; i--) {
+      final d = now.subtract(Duration(days: i));
+      final key =
+          '${d.year.toString().padLeft(4, "0")}-${d.month.toString().padLeft(2, "0")}-${d.day.toString().padLeft(2, "0")}';
+      final short = '${d.day}/${d.month}';
+      dailyProdList.add(MapEntry(short, prodByDay[key] ?? 0));
+      dailyOrdList.add(MapEntry(short, ordersByDay[key] ?? 0));
+    }
+
+    final topProd = soldBySku.entries
+        .map((e) => TopProductStat(
+              skuCode: e.key,
+              soldQty: e.value,
+              revenuePaise: e.value * (price26BySku[e.key] ?? 0),
+            ))
+        .toList()
+      ..sort((a, b) => b.soldQty.compareTo(a.soldQty));
+
+    final topCh = byChannel.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+
+    final tips = <String>[];
+    if (outOfStock > 0) {
+      tips.add('$outOfStock SKUs abhi Out of Stock hain — turant reorder / production start karein taaki orders miss na hon.');
+    }
+    if (topProd.isNotEmpty) {
+      tips.add('Best Seller: ${topProd.first.skuCode} (${topProd.first.soldQty} pcs sold) — is design ka extra buffer stock ready rakhein.');
+    }
+    if (topCh.isNotEmpty) {
+      tips.add('Top Channel: ${topCh.first.key} (${topCh.first.value} orders) — is portal par listing & inventory priority rakhein.');
+    }
+    if (silaiPend > 0 || embPend > 0) {
+      tips.add('Factory Bottleneck: Silai $silaiPend pcs & EMB $embPend pcs pending — follow-up se delivery fast hogi.');
+    }
+    if (tips.isEmpty) {
+      tips.add('Data add / Excel import karte hi yahan automatic profit & growth suggestions dikhengi!');
+    }
+
+    return OwnerAnalytics(
+      totalSkus: skuRows.length,
+      uniqueDesigns: designs.where((d) => d.isNotEmpty).length,
+      totalProductionInward: totalProd,
+      totalOrdersOutward: totalOrders,
+      stockValuation2026Paise: stockValPaise,
+      estimatedRevenue2026Paise: totalRevPaise,
+      outOfStockCount: outOfStock,
+      silaiPending: silaiPend,
+      embPending: embPend,
+      dailyProduction: dailyProdList,
+      dailyOrders: dailyOrdList,
+      topProducts: topProd.take(8).toList(),
+      topChannels: topCh.take(6).toList(),
+      suggestions: tips,
     );
   }
 }
