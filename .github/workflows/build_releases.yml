@@ -41,10 +41,14 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
-      - run: |
+      - name: Build macOS Release
+        env:
+          GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: |
           flutter build macos --release \
-            --dart-define=GOOGLE_DESKTOP_CLIENT_ID="${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}" \
-            --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET="${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}"
+            --dart-define=GOOGLE_DESKTOP_CLIENT_ID="$GOOGLE_DESKTOP_CLIENT_ID" \
+            --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET="$GOOGLE_DESKTOP_CLIENT_SECRET"
       - run: |
           cd build/macos/Build/Products/Release
           zip -r OM_MAVTAR_Stock_macOS.zip embroidery_pro.app
@@ -61,10 +65,15 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
-      - run: |
+      - name: Build Windows Release
+        shell: pwsh
+        env:
+          GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+          GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: |
           flutter build windows --release `
-            --dart-define=GOOGLE_DESKTOP_CLIENT_ID="${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}" `
-            --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET="${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}"
+            --dart-define=GOOGLE_DESKTOP_CLIENT_ID="$env:GOOGLE_DESKTOP_CLIENT_ID" `
+            --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET="$env:GOOGLE_DESKTOP_CLIENT_SECRET"
       - name: Build Single Windows Setup (.exe)
         shell: pwsh
         run: |
