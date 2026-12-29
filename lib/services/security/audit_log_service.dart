@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -101,6 +102,9 @@ class AuditLogService {
   static const _uuid = Uuid();
   bool _tableReady = false;
 
+  /// Live notifier so the sidebar avatar & name update immediately after edits.
+  final ValueNotifier<String> operatorNameNotifier = ValueNotifier<String>('User');
+
   Future<void> _ensureTable(Database db) async {
     if (_tableReady) return;
     await db.execute('''
@@ -182,14 +186,26 @@ class AuditLogService {
   Future<String> getActiveOperator() async {
     final g = await _readGate();
     final saved = (g['operator_name'] as String?)?.trim();
-    if (saved != null && saved.isNotEmpty) return saved;
-    return 'Owner (${DeviceInfoUtils.deviceId})';
+    if (saved != null && saved.isNotEmpty) {
+      operatorNameNotifier.value = saved;
+      return saved;
+    }
+    final fallback = 'Owner (${DeviceInfoUtils.deviceId})';
+    operatorNameNotifier.value = fallback;
+    return fallback;
+  }
+
+  Future<String> getActivePhone() async {
+    final g = await _readGate();
+    return (g['phone_number'] as String?)?.trim() ?? '';
   }
 
   Future<void> setActiveOperator(String name) async {
+    final clean = name.trim();
     final g = await _readGate();
-    g['operator_name'] = name.trim();
+    g['operator_name'] = clean;
     await _writeGate(g);
+    operatorNameNotifier.value = clean;
   }
 
   /// Checks whether the first-time user profile (Name & Phone) is completed on THIS device.
@@ -211,10 +227,14 @@ class AuditLogService {
     final platform = Platform.operatingSystem;
 
     final g = await _readGate();
+    final prevName = (g['operator_name'] as String?)?.trim() ?? '';
+    final prevPhone = (g['phone_number'] as String?)?.trim() ?? '';
+    final wasCompleted = g['profile_completed'] == true;
     g['operator_name'] = cleanName;
     g['phone_number'] = cleanPhone;
     g['profile_completed'] = true;
     await _writeGate(g);
+    operatorNameNotifier.value = cleanName;
 
     final db = await AppDatabase.instance.database;
     await _ensureTable(db);
@@ -240,10 +260,12 @@ class AuditLogService {
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
     await log(
-      action: 'CREATE',
+      action: wasCompleted ? 'UPDATE' : 'CREATE',
       table: 'device_profiles',
       recordId: devId,
-      summary: 'Profile setup saved: $cleanName ($cleanPhone)',
+      summary: wasCompleted
+          ? 'Profile updated: "$prevName" ($prevPhone) → "$cleanName" ($cleanPhone)'
+          : 'Profile setup saved: $cleanName ($cleanPhone)',
     );
   }
 

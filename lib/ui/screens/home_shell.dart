@@ -5,12 +5,14 @@ import '../../core/strings/strings.dart';
 import '../../core/theme/theme.dart';
 import '../../services/backup/auto_backup_scheduler.dart';
 import '../../services/branding/app_branding_service.dart';
+import '../../services/security/audit_log_service.dart';
 import '../widgets/widgets.dart';
 import 'data_preview_screen.dart';
 import 'emb_screen.dart';
 import 'inventory_screen.dart';
 import 'inward_sales_screen.dart';
 import 'monthly_cycle_screen.dart';
+import 'profile_screen.dart';
 import 'settings_screen.dart';
 import 'silai_screen.dart';
 
@@ -34,6 +36,23 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     AutoBackupScheduler.instance.refreshStatus();
+    AuditLogService.instance.getActiveOperator();
+  }
+
+  void _openProfile() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const ProfileScreen()),
+    );
+  }
+
+  String _profileInitial(String name) {
+    final t = name.trim();
+    return t.isEmpty ? 'U' : t[0].toUpperCase();
+  }
+
+  String _shortFirstName(String name) {
+    final parts = name.trim().split(RegExp(r'\s+'));
+    return parts.isEmpty || parts.first.isEmpty ? 'Profile' : parts.first;
   }
 
   void _openBackupSettings() {
@@ -395,6 +414,56 @@ class _HomeShellState extends State<HomeShell> {
                                   ),
                                 ))
                             .toList(),
+                        trailing: Expanded(
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 14),
+                              child: ValueListenableBuilder<String>(
+                                valueListenable: AuditLogService.instance.operatorNameNotifier,
+                                builder: (ctx, name, _) {
+                                  final isDark = Theme.of(ctx).brightness == Brightness.dark;
+                                  return Tooltip(
+                                    message: 'My Profile ($name)',
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(12),
+                                      onTap: _openProfile,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            CircleAvatar(
+                                              radius: 18,
+                                              backgroundColor: isDark
+                                                  ? const Color(0xFF1E3A8A)
+                                                  : AppColors.navyPrimary,
+                                              child: Text(
+                                                _profileInitial(name),
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 14,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              _shortFirstName(name),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -481,6 +550,29 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     );
                   }),
+                  const Divider(height: 24),
+                  ValueListenableBuilder<String>(
+                    valueListenable: AuditLogService.instance.operatorNameNotifier,
+                    builder: (ctx, name, _) {
+                      final isDark = Theme.of(ctx).brightness == Brightness.dark;
+                      return ListTile(
+                        leading: CircleAvatar(
+                          radius: 16,
+                          backgroundColor: isDark ? const Color(0xFF1E3A8A) : AppColors.navyPrimary,
+                          child: Text(
+                            _profileInitial(name),
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: const Text('View / Edit Profile', style: TextStyle(fontSize: 11.5)),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          _openProfile();
+                        },
+                      );
+                    },
+                  ),
                 ],
               ),
             ),
