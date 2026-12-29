@@ -41,7 +41,10 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
-      - run: flutter build macos --release
+      - run: |
+          flutter build macos --release \
+            --dart-define=GOOGLE_DESKTOP_CLIENT_ID="${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}" \
+            --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET="${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}"
       - run: |
           cd build/macos/Build/Products/Release
           zip -r OM_MAVTAR_Stock_macOS.zip embroidery_pro.app
@@ -58,7 +61,10 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
-      - run: flutter build windows --release
+      - run: |
+          flutter build windows --release `
+            --dart-define=GOOGLE_DESKTOP_CLIENT_ID="${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}" `
+            --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET="${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}"
       - name: Build Single Windows Setup (.exe)
         shell: pwsh
         run: |
