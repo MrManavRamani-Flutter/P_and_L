@@ -474,7 +474,7 @@ class _SilaiScreenState extends State<SilaiScreen> {
 
     final totalGiven = _items.fold<int>(0, (s, i) => s + i.program.qty);
     final totalRecv = _items.fold<int>(0, (s, i) => s + i.totalReceived);
-    final totalPend = _items.fold<int>(0, (s, i) => s + i.pendingQty);
+    final totalPend = _items.fold<int>(0, (s, i) => s + (i.pendingQty > 0 ? i.pendingQty : 0));
     final totalRepair = _items.fold<int>(0, (s, i) => s + i.program.repairingQty);
     final pendCount = _items.where((i) => i.pendingQty > 0).length;
     final repairCount = _items.where((i) => i.program.repairingQty > 0).length;
