@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/theme.dart';
 import '../../core/utils/money_utils.dart';
@@ -114,6 +115,172 @@ class _InventoryScreenState extends State<InventoryScreen> {
       return _cellPill('$qty', AppColors.warning, AppColors.warningBg);
     }
     return const Text('0', style: TextStyle(color: AppColors.textMuted));
+  }
+
+  Future<void> _showFormulaBreakdown(InventorySummaryRow r) async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final reqQty = r.productionRequirement > 0 ? r.productionRequirement.ceil() : 0;
+    final daysLeftText = r.avgSalePerDay <= 0
+        ? 'No recent sales (Safe)'
+        : '${r.stockAgeDays ?? 0} days left at ${r.avgSalePerDay.toStringAsFixed(2)} pcs/day';
+    final runoutWarning = r.avgSalePerDay > 0 && (r.stockAgeDays ?? 999) < r.leadDays;
+    final totalIncoming = r.silaiPending + r.embPending;
+    final targetStock = (r.avgSalePerDay * r.leadDays);
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.calculate_outlined, size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Text('Calculation Breakdown — ${r.sku.skuCode}')),
+          ],
+        ),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _breakdownCard(
+                  ctx,
+                  title: '1. Office Inventory = ${r.officeInventory} pcs',
+                  formula:
+                      'Opening (${r.sku.openingStock}) + Fresh Inward (${r.freshInward}) + Return (${r.returnInward}) − Outward Sale (${r.currentMonthOutward}) = ${r.officeInventory} pcs',
+                  accent: r.officeInventory <= 0
+                      ? AppColors.loss
+                      : r.officeInventory <= 3
+                          ? AppColors.warning
+                          : AppColors.profit,
+                ),
+                const SizedBox(height: 10),
+                _breakdownCard(
+                  ctx,
+                  title: '2. Stock Runout / Days Left',
+                  formula:
+                      '$daysLeftText\nTotal Lead Time: ${r.leadDays}d (Fabric ${r.sku.fabricLeadDays}d + Work ${r.sku.workLeadDays}d + Silai ${r.sku.silaiLeadDays}d)',
+                  accent: runoutWarning ? AppColors.loss : AppColors.profit,
+                  hint: runoutWarning
+                      ? '⚠ Stock lead time se pehle khatam ho sakta hai — abhi reorder / program start karein!'
+                      : 'Stock filhal lead time cover kar raha hai.',
+                ),
+                const SizedBox(height: 10),
+                _breakdownCard(
+                  ctx,
+                  title: '3. Production Requirement = ${reqQty > 0 ? "+$reqQty pcs" : "0 pcs"}',
+                  formula:
+                      'Target (${r.avgSalePerDay.toStringAsFixed(2)}/day × ${r.leadDays}d = ${targetStock.toStringAsFixed(1)}) − (Office ${r.officeInventory} + Silai ${r.silaiPending} + EMB ${r.embPending} = ${r.officeInventory + totalIncoming}) = ${r.productionRequirement.toStringAsFixed(1)}',
+                  accent: reqQty > 0 ? AppColors.loss : AppColors.profit,
+                  hint: reqQty > 0
+                      ? 'Suggested Action: $reqQty pcs ka naya EMB / Silai program start karein.'
+                      : 'Abhi naya production order dene ki zarurat nahi hai.',
+                ),
+                const SizedBox(height: 10),
+                _breakdownCard(
+                  ctx,
+                  title: '4. Valuation (2026 Rate)',
+                  formula:
+                      'Office (${r.officeInventory}) × ₹${MoneyUtils.paiseToRupees(r.sku.price2026Paise).toStringAsFixed(2)} = ${MoneyUtils.formatPaise(r.valuation2026Paise)}',
+                  accent: isDark ? const Color(0xFF93C5FD) : AppColors.navyPrimary,
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          if (reqQty > 0)
+            TextButton.icon(
+              icon: const Icon(Icons.copy_outlined, size: 16),
+              label: const Text('Copy PO Summary'),
+              onPressed: () {
+                final msg =
+                    'PO Requirement — ${r.sku.skuCode}\nSuggested Qty: $reqQty pcs\nCurrent Office Stock: ${r.officeInventory} pcs\nSilai Pending: ${r.silaiPending} | EMB Pending: ${r.embPending}\nLead Time: ${r.leadDays} days';
+                Clipboard.setData(ClipboardData(text: msg));
+                Navigator.of(ctx).pop();
+                AppSnackbar.success(context, 'PO Summary copied for ${r.sku.skuCode}!');
+              },
+            ),
+          TextButton.icon(
+            icon: const Icon(Icons.menu_book_outlined, size: 16),
+            label: const Text('Open Ledger'),
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => SkuLedgerScreen(summary: r)),
+              );
+            },
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _breakdownCard(
+    BuildContext ctx, {
+    required String title,
+    required String formula,
+    required Color accent,
+    String? hint,
+  }) {
+    final isDark = Theme.of(ctx).brightness == Brightness.dark;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: isDark ? accent.withValues(alpha: 0.14) : accent.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: accent.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: TextStyle(fontWeight: FontWeight.w700, color: accent)),
+          const SizedBox(height: 4),
+          Text(formula, style: const TextStyle(fontSize: 12.5, height: 1.4)),
+          if (hint != null) ...[
+            const SizedBox(height: 6),
+            Text(hint, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: accent)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _actionChip(String label, IconData icon, Color color, VoidCallback onTap) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark
+        ? (color == AppColors.loss
+            ? const Color(0xFFFCA5A5)
+            : color == AppColors.warning
+                ? const Color(0xFFFCD34D)
+                : const Color(0xFF93C5FD))
+        : color;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: isDark ? 0.2 : 0.1),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: fg.withValues(alpha: 0.4)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: fg),
+            const SizedBox(width: 5),
+            Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: fg)),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _openSkuDialog([InventorySummaryRow? existing]) async {
@@ -347,6 +514,63 @@ class _InventoryScreenState extends State<InventoryScreen> {
           ],
         ),
         const SizedBox(height: AppSpacing.md),
+        if (_rows.isNotEmpty) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.4)),
+            ),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.bolt_rounded, size: 16),
+                    SizedBox(width: 4),
+                    Text("Today's Action Center:", style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                  ],
+                ),
+                if (emptyCount > 0)
+                  _actionChip(
+                    '$emptyCount Out of Stock → View',
+                    Icons.error_outline,
+                    AppColors.loss,
+                    () => setState(() => _filter = _StockFilter.outOfStock),
+                  ),
+                if (reorderCount > 0)
+                  _actionChip(
+                    '$reorderCount SKUs Need Req. (+$reorderTotalPcs pcs)',
+                    Icons.warning_amber_rounded,
+                    AppColors.loss,
+                    () => setState(() => _filter = _StockFilter.requirement),
+                  ),
+                if (silaiPendCount > 0)
+                  _actionChip(
+                    '$silaiPendCount Silai Pending ($totalSilaiPend pcs)',
+                    Icons.content_cut_outlined,
+                    AppColors.warning,
+                    () => setState(() => _filter = _StockFilter.silaiPending),
+                  ),
+                if (embPendCount > 0)
+                  _actionChip(
+                    '$embPendCount EMB Pending ($totalEmbPend pcs)',
+                    Icons.auto_awesome_outlined,
+                    AppColors.info,
+                    () => setState(() => _filter = _StockFilter.embPending),
+                  ),
+                if (emptyCount == 0 && reorderCount == 0 && silaiPendCount == 0 && embPendCount == 0)
+                  const Text('All clear! No urgent stock actions pending.', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
         Wrap(
           spacing: AppSpacing.md,
           runSpacing: AppSpacing.sm,
@@ -379,13 +603,45 @@ class _InventoryScreenState extends State<InventoryScreen> {
         ),
         const SizedBox(height: AppSpacing.md),
         if (visible.isEmpty)
-          AppEmptyState(
-            icon: Icons.check_circle_outline,
-            title: _rows.isEmpty ? 'No SKUs Added Yet' : 'All Clear!',
-            message: _rows.isEmpty
-                ? 'Tap "Add SKU" to create your first item.'
-                : 'No SKUs match this alert filter right now.',
-          )
+          _rows.isEmpty
+              ? AppSectionCard(
+                  title: 'Quick Start Guide (Fresh Zero-Data Setup)',
+                  icon: Icons.rocket_launch_outlined,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'App abhi bilkul clean hai (0 old records). Sirf 3 simple steps mein kaam start karein:',
+                        style: TextStyle(fontSize: 13),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 10,
+                        children: [
+                          AppPrimaryButton(
+                            label: '1. Add First SKU',
+                            icon: Icons.add,
+                            onPressed: () => _openSkuDialog(),
+                          ),
+                          const AppStatusBadge(
+                            label: '2. Settings → Restore → Import Excel (Live Progress)',
+                            tone: AppStatusTone.info,
+                          ),
+                          const AppStatusBadge(
+                            label: '3. Settings → Backup → Connect Google Drive (2h Auto-Backup)',
+                            tone: AppStatusTone.success,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                )
+              : const AppEmptyState(
+                  icon: Icons.check_circle_outline,
+                  title: 'All Clear!',
+                  message: 'No SKUs match this alert filter right now.',
+                )
         else
           AppDataTable(
             minWidth: 980,
@@ -418,18 +674,40 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 Text('${r.freshInward}'),
                 Text('${r.returnInward}'),
                 Text('${r.currentMonthOutward}'),
-                _stockCell(r.officeInventory),
+                InkWell(
+                  onTap: () => _showFormulaBreakdown(r),
+                  child: _stockCell(r.officeInventory),
+                ),
                 Text('${r.last30DaysSale}'),
                 Text(r.avgSalePerDay.toStringAsFixed(1)),
-                _ageCell(r.stockAgeDays, r.avgSalePerDay),
+                InkWell(
+                  onTap: () => _showFormulaBreakdown(r),
+                  child: _ageCell(r.stockAgeDays, r.avgSalePerDay),
+                ),
                 Text('${r.leadDays}d'),
                 _pendingCell(r.silaiPending),
                 _pendingCell(r.embPending),
-                _pReqCell(r.productionRequirement),
+                InkWell(
+                  onTap: () => _showFormulaBreakdown(r),
+                  child: _pReqCell(r.productionRequirement),
+                ),
                 Text(_compactInr(r.valuation2026Paise)),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    IconButton(
+                      tooltip: 'How was this calculated?',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                      icon: Icon(
+                        Icons.calculate_outlined,
+                        size: 16,
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFF6EE7B7)
+                            : AppColors.profit,
+                      ),
+                      onPressed: () => _showFormulaBreakdown(r),
+                    ),
                     IconButton(
                       tooltip: 'SKU Ledger',
                       padding: EdgeInsets.zero,

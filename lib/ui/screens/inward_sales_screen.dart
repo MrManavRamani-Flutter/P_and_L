@@ -593,12 +593,49 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
       ),
     );
 
+    final todayIso = AppDateUtils.toIsoDate(DateTime.now());
+    final todayFresh = _movements
+        .where((m) => m.movementDate == todayIso && m.movementType == 'fresh_inward')
+        .fold<int>(0, (s, m) => s + m.qty);
+    final todayReturn = _movements
+        .where((m) => m.movementDate == todayIso && m.movementType == 'return_inward')
+        .fold<int>(0, (s, m) => s + m.qty);
+    final todaySale = _sales
+        .where((s) => s.saleDate == todayIso)
+        .fold<int>(0, (sum, s) => sum + s.qty);
+    final todayNet = todayFresh + todayReturn - todaySale;
+
     return AppPageContainer(
       title: 'Inward & Outward Sales (QR Enabled)',
       subtitle: 'Piece QR scan se instant Fresh Inward, Return Inward ya 12-Channel Outward Sale',
       maxWidth: 1600,
       onRefresh: _load,
       children: [
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(bottom: AppSpacing.md),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.4)),
+          ),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text("Aaj ka Summary ($todayIso):", style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+              AppStatusBadge(label: 'Fresh +$todayFresh', tone: AppStatusTone.success),
+              AppStatusBadge(label: 'Return +$todayReturn', tone: AppStatusTone.info),
+              AppStatusBadge(label: 'Sale −$todaySale', tone: AppStatusTone.danger),
+              AppStatusBadge(
+                label: 'Net ${todayNet >= 0 ? "+$todayNet" : "$todayNet"} pcs',
+                tone: todayNet >= 0 ? AppStatusTone.success : AppStatusTone.warning,
+              ),
+            ],
+          ),
+        ),
         if (isWide)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,

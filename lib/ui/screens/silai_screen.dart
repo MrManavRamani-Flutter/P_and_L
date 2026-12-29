@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/theme/theme.dart';
@@ -658,6 +659,7 @@ class _SilaiScreenState extends State<SilaiScreen> {
               'Notes /\nRemark',
               'Add\nLot',
               'Actions',
+              'Follow\nUp',
             ],
             rows: visible.map((s) {
               final p = s.program;
@@ -731,6 +733,26 @@ class _SilaiScreenState extends State<SilaiScreen> {
                 AppRowActions(
                   onEdit: () => _editProgram(s),
                   onDelete: () => _deleteProgram(s),
+                ),
+                IconButton(
+                  tooltip: s.pendingQty > 0
+                      ? 'Copy WhatsApp Follow-Up Reminder'
+                      : 'Copy Completed Status',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    Icons.chat_outlined,
+                    size: 18,
+                    color: s.pendingQty > 0
+                        ? AppColors.profit
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                  onPressed: () {
+                    final msg = s.pendingQty > 0
+                        ? 'Namaste ${p.partyName}, PRO-${p.proNo} (${p.skuCode}) ke ${s.pendingQty} pcs Silai pending hain (Given: ${p.givenDate}, Received: ${s.totalReceived}/${p.qty}). Kripya update share karein.'
+                        : 'Namaste ${p.partyName}, PRO-${p.proNo} (${p.skuCode}) complete received (${s.totalReceived}/${p.qty} pcs). Thank you!';
+                    Clipboard.setData(ClipboardData(text: msg));
+                    AppSnackbar.success(context, 'WhatsApp reminder copied for ${p.partyName}!');
+                  },
                 ),
               ];
             }).toList(),

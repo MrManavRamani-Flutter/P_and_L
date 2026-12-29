@@ -370,11 +370,25 @@ class _MonthlyCycleScreenState extends State<MonthlyCycleScreen> {
                     'Return\nInward',
                     'Outward\nSale',
                     'Closing\nInventory',
+                    'MoM Sale\nTrend',
                     'Valuation\n2026',
                     'View /\nExport',
                   ],
-                  rows: _periods.map((p) {
+                  rows: _periods.asMap().entries.map((entry) {
+                    final idx = entry.key;
+                    final p = entry.value;
                     final selected = _activeSheet?.periodKey == p.periodKey;
+                    // Compare against previous (older) period in list (descending order)
+                    final prev = (idx + 1 < _periods.length) ? _periods[idx + 1] : null;
+                    Widget momWidget = const Text('—');
+                    if (prev != null && prev.outwardSale > 0) {
+                      final diffPct = ((p.outwardSale - prev.outwardSale) / prev.outwardSale) * 100;
+                      final up = diffPct >= 0;
+                      momWidget = AppStatusBadge(
+                        label: '${up ? "▲ +" : "▼ "}${diffPct.toStringAsFixed(0)}%',
+                        tone: up ? AppStatusTone.success : AppStatusTone.danger,
+                      );
+                    }
                     return [
                       Text(
                         p.periodLabel,
@@ -391,6 +405,7 @@ class _MonthlyCycleScreenState extends State<MonthlyCycleScreen> {
                       Text('${p.returnInward}'),
                       Text('${p.outwardSale}'),
                       AppStatusBadge(label: '${p.closingStock}', tone: AppStatusTone.success),
+                      momWidget,
                       Text(MoneyUtils.formatPaise(p.valuation2026Paise)),
                       Row(
                         mainAxisSize: MainAxisSize.min,
@@ -414,6 +429,56 @@ class _MonthlyCycleScreenState extends State<MonthlyCycleScreen> {
           ),
         ),
         if (_activeSheet != null && _activeRows.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.lg),
+          Builder(
+            builder: (ctx) {
+              final fast = [..._activeRows]
+                ..sort((a, b) => b.outwardSale.compareTo(a.outwardSale));
+              final topFast = fast.where((r) => r.outwardSale > 0).take(5).toList();
+              final slow = [..._activeRows]
+                ..sort((a, b) => b.closingStock.compareTo(a.closingStock));
+              final topSlow = slow.where((r) => r.outwardSale == 0 && r.closingStock > 0).take(5).toList();
+              return AppSectionCard(
+                title: 'Monthly Insights — ${_activeSheet!.periodLabel}',
+                icon: Icons.insights_outlined,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (topFast.isNotEmpty) ...[
+                      const Text('Top 5 Fast-Moving SKUs (Highest Sale)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: topFast
+                            .map((r) => AppStatusBadge(
+                                  label: '${r.skuCode}: ${r.outwardSale} sold',
+                                  tone: AppStatusTone.success,
+                                ))
+                            .toList(),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (topSlow.isNotEmpty) ...[
+                      const Text('Top 5 Slow / Dead Stock SKUs (0 Sale, High Closing)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: topSlow
+                            .map((r) => AppStatusBadge(
+                                  label: '${r.skuCode}: ${r.closingStock} pcs idle',
+                                  tone: AppStatusTone.warning,
+                                ))
+                            .toList(),
+                      ),
+                    ] else
+                      const Text('No zero-sale idle SKUs in this month.', style: TextStyle(fontSize: 12)),
+                  ],
+                ),
+              );
+            },
+          ),
           const SizedBox(height: AppSpacing.lg),
           AppSectionCard(
             title: 'Sheet Snapshot: ${_activeSheet!.periodLabel} (${_activeRows.length} SKUs)',

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/theme.dart';
 import '../../core/utils/date_utils.dart';
@@ -400,15 +401,45 @@ class _EmbScreenState extends State<EmbScreen> {
                   label: '${e.pendingQty}',
                   tone: e.pendingQty > 0 ? AppStatusTone.danger : AppStatusTone.success,
                 ),
-                Text('${days}d'),
+                AppStatusBadge(
+                  label: e.pendingQty > 0 && days > 7 ? '${days}d OVERDUE' : '${days}d',
+                  tone: e.pendingQty > 0 && days > 7
+                      ? AppStatusTone.danger
+                      : e.pendingQty > 0
+                          ? AppStatusTone.warning
+                          : AppStatusTone.neutral,
+                ),
                 AppStatusBadge(
                   label: e.status,
                   tone: e.status == 'DONE' ? AppStatusTone.success : AppStatusTone.warning,
                 ),
                 AppSecondaryButton(label: 'Receive', onPressed: () => _receiveDialog(e)),
-                AppRowActions(
-                  onEdit: () => _editEmbDialog(e),
-                  onDelete: () => _deleteEmb(e),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Copy WhatsApp Reminder',
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(
+                        Icons.chat_outlined,
+                        size: 18,
+                        color: e.pendingQty > 0
+                            ? AppColors.profit
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      onPressed: () {
+                        final msg = e.pendingQty > 0
+                            ? 'Namaste, EMB Challan ${e.issueChallanNo} (${e.skuCode} - ${e.part}) ke ${e.pendingQty} pcs pending hain (Issued: ${e.issueDate}, Received: ${e.receivedQty}/${e.issueQty}, ${days} days elapsed). Kripya update share karein.'
+                            : 'EMB Challan ${e.issueChallanNo} (${e.skuCode} - ${e.part}) complete received (${e.receivedQty}/${e.issueQty} pcs).';
+                        Clipboard.setData(ClipboardData(text: msg));
+                        AppSnackbar.success(context, 'WhatsApp reminder copied for ${e.issueChallanNo}!');
+                      },
+                    ),
+                    AppRowActions(
+                      onEdit: () => _editEmbDialog(e),
+                      onDelete: () => _deleteEmb(e),
+                    ),
+                  ],
                 ),
               ];
             }).toList(),

@@ -20,7 +20,9 @@ class SkuLedgerScreen extends StatefulWidget {
 }
 
 class _SkuLedgerScreenState extends State<SkuLedgerScreen> {
-  List<List<String>> _ledgerRows = [];
+  List<List<String>> _allLedgerRows = [];
+  int _computedFinalBalance = 0;
+  String _dateFilter = 'All';
   List<SilaiProgram> _silai = [];
   List<EmbProgram> _emb = [];
   bool _loading = true;
@@ -101,11 +103,31 @@ class _SkuLedgerScreenState extends State<SkuLedgerScreen> {
 
     if (!mounted) return;
     setState(() {
-      _ledgerRows = ledger;
+      _allLedgerRows = ledger;
+      _computedFinalBalance = running;
       _silai = silaiRows.map(SilaiProgram.fromMap).toList();
       _emb = embRows.map(EmbProgram.fromMap).toList();
       _loading = false;
     });
+  }
+
+  List<List<String>> get _filteredLedgerRows {
+    if (_dateFilter == 'All') return _allLedgerRows;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return _allLedgerRows.where((row) {
+      final dateStr = row[0];
+      if (dateStr == 'Opening') return _dateFilter == 'All';
+      final dt = DateTime.tryParse(dateStr);
+      if (dt == null) return true;
+      final d = DateTime(dt.year, dt.month, dt.day);
+      return switch (_dateFilter) {
+        'Today' => d == today,
+        '7D' => !d.isBefore(today.subtract(const Duration(days: 6))),
+        'This Month' => d.year == now.year && d.month == now.month,
+        _ => true,
+      };
+    }).toList();
   }
 
   @override
@@ -154,17 +176,49 @@ class _SkuLedgerScreenState extends State<SkuLedgerScreen> {
                   ],
                 ),
                 const SizedBox(height: AppSpacing.lg),
-                AppSectionCard(
-                  title: 'Chronological Stock Ledger (${_ledgerRows.length} rows)',
-                  icon: Icons.receipt_long_outlined,
-                  child: AppDataTable(
-                    columnSpacing: 16,
-                    horizontalMargin: 14,
-                    columns: const ['Date', 'Type', 'Channel /\nNote', 'Inward\n(+)', 'Outward\n(−)', 'Balance'],
-                    rows: _ledgerRows
-                        .map((row) => row.map((c) => Text(c, softWrap: true)).toList())
-                        .toList(),
-                  ),
+                Builder(
+                  builder: (ctx) {
+                    final filtered = _filteredLedgerRows;
+                    final matched = _computedFinalBalance == r.officeInventory;
+                    return AppSectionCard(
+                      title: 'Chronological Stock Ledger (${filtered.length} rows)',
+                      icon: Icons.receipt_long_outlined,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              ...['All', 'Today', '7D', 'This Month'].map((f) {
+                                return ChoiceChip(
+                                  label: Text(f),
+                                  selected: _dateFilter == f,
+                                  onSelected: (_) => setState(() => _dateFilter = f),
+                                );
+                              }),
+                              AppStatusBadge(
+                                label: matched
+                                    ? 'Ledger Match: $_computedFinalBalance = ${r.officeInventory}'
+                                    : 'Check: Ledger $_computedFinalBalance vs Office ${r.officeInventory}',
+                                tone: matched ? AppStatusTone.success : AppStatusTone.warning,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          AppDataTable(
+                            columnSpacing: 16,
+                            horizontalMargin: 14,
+                            columns: const ['Date', 'Type', 'Channel /\nNote', 'Inward\n(+)', 'Outward\n(−)', 'Balance\nAfter'],
+                            rows: filtered
+                                .map((row) => row.map((c) => Text(c, softWrap: true)).toList())
+                                .toList(),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
                 if (_silai.isNotEmpty) ...[
                   const SizedBox(height: AppSpacing.lg),
