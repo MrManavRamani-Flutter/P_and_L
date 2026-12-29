@@ -40,6 +40,9 @@ class _BackupSyncScreenState extends State<BackupSyncScreen> {
       setState(() => _connected = ok);
       AutoBackupScheduler.instance.connectedNotifier.value = ok;
     }
+    if (ok) {
+      AutoBackupScheduler.instance.checkForRemoteBackups();
+    }
   }
 
   Future<void> _runAction(String label, Future<String> Function() action) async {
@@ -244,7 +247,7 @@ class _BackupSyncScreenState extends State<BackupSyncScreen> {
                           : () => _runAction('Syncing other devices', () async {
                                 final s =
                                     await MergeEngine.instance.syncAndMergeFromOtherDevices();
-                                sched.dismissRemoteNotice();
+                                await sched.markRemoteBackupSynced();
                                 return 'Merged: +${s.inserted} new, ~${s.updated} updated, ${s.conflicts} conflicts.';
                               }),
                     ),

@@ -75,6 +75,35 @@ class MergeEngine {
     return MergeSummary(inserted: inserted, updated: updated, conflicts: conflicts);
   }
 
+  /// Lightweight READ-ONLY check: returns the newest `.db` backup uploaded by
+  /// ANY OTHER device on Google Drive (never modifies local DB).
+  Future<RemoteBackupNotice?> checkLatestRemoteUpload() async {
+    final myFolder = DeviceInfoUtils.driveSyncFolderName;
+    final allDevices = await GoogleDriveService.instance.listDeviceSyncFolders();
+    final otherDevices = allDevices.where((d) => d != myFolder).toList();
+
+    RemoteBackupNotice? newest;
+    for (final otherDevice in otherDevices) {
+      final files = await GoogleDriveService.instance.listFilesInPath([
+        GoogleDriveConfig.deviceSyncFolder,
+        otherDevice,
+      ]);
+      final dbFiles = files.where((f) => (f.name ?? '').endsWith('.db')).toList();
+      if (dbFiles.isEmpty) continue;
+      final latest = dbFiles.first;
+      final mod = latest.modifiedTime;
+      if (mod == null) continue;
+      if (newest == null || mod.isAfter(newest.modifiedTime)) {
+        newest = RemoteBackupNotice(
+          deviceName: otherDevice,
+          fileName: latest.name ?? 'backup.db',
+          modifiedTime: mod.toUtc(),
+        );
+      }
+    }
+    return newest;
+  }
+
   /// Idempotent UUID + `updated_at` merge of an external SQLite DB into live DB.
   Future<MergeSummary> mergeExternalDbIntoLive(String externalDbPath) async {
     final liveDb = await AppDatabase.instance.database;
@@ -84,13 +113,15 @@ class MergeEngine {
     int updated = 0;
     int conflicts = 0;
 
+    // Active Part 1 OM MAVTAR Stock tables (UUID + updated_at conflict safe)
     const mergeSpecs = <List<String>>[
-      [DbConstants.tableMachines, 'machine_uuid'],
-      [DbConstants.tableParties, 'party_uuid'],
-      [DbConstants.tableExpenseCategories, 'category_uuid'],
-      [DbConstants.tableProductionEntries, 'record_uuid'],
-      [DbConstants.tableExpenses, 'expense_uuid'],
-      [DbConstants.tablePayments, 'payment_uuid'],
+      ['skus', 'sku_uuid', 'updated_at'],
+      ['stock_movements', 'movement_uuid', 'updated_at'],
+      ['portal_sales', 'sale_uuid', 'updated_at'],
+      ['silai_programs', 'silai_uuid', 'updated_at'],
+      ['silai_lots', 'lot_uuid', 'updated_at'],
+      ['emb_programs', 'emb_uuid', 'updated_at'],
+      ['monthly_stock_snapshots', 'snapshot_uuid', 'closed_at'],
     ];
 
     try {
@@ -98,10 +129,17 @@ class MergeEngine {
         for (final spec in mergeSpecs) {
           final table = spec[0];
           final pk = spec[1];
-          final incomingRows = await extDb.query(table);
+          final tsCol = spec[2];
+          List<Map<String, Object?>> incomingRows;
+          try {
+            incomingRows = await extDb.query(table);
+          } catch (_) {
+            continue; // Table absent in older backup schema
+          }
 
           for (final incoming in incomingRows) {
-            final id = incoming[pk] as String;
+            final id = incoming[pk] as String?;
+            if (id == null || id.isEmpty) continue;
             final existingRows = await txn.query(
               table,
               where: '$pk = ?',
@@ -116,11 +154,10 @@ class MergeEngine {
             }
 
             final existing = existingRows.first;
-            final inUpdated = (incoming['updated_at'] as String?) ?? '';
-            final exUpdated = (existing['updated_at'] as String?) ?? '';
+            final inUpdated = (incoming[tsCol] as String?) ?? '';
+            final exUpdated = (existing[tsCol] as String?) ?? '';
 
             if (inUpdated.compareTo(exUpdated) > 0) {
-              // Archive overwritten version into conflict_logs before updating
               await txn.insert(DbConstants.tableConflictLogs, {
                 'conflict_uuid': _uuid.v4(),
                 'table_name': table,
@@ -226,6 +263,18 @@ class MergeEngine {
 
     return archiveFile;
   }
+}
+
+class RemoteBackupNotice {
+  final String deviceName;
+  final String fileName;
+  final DateTime modifiedTime;
+
+  const RemoteBackupNotice({
+    required this.deviceName,
+    required this.fileName,
+    required this.modifiedTime,
+  });
 }
 
 class MergeSummary {

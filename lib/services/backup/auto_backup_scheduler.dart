@@ -41,6 +41,7 @@ class AutoBackupScheduler {
   static const String _kLastFingerprint = 'auto_backup_last_fingerprint_v1';
   static const String _kLastBackupAt = 'auto_backup_last_time_v1';
   static const String _kIntervalHours = 'auto_backup_interval_hours_v1';
+  static const String _kLastSeenRemoteAt = 'auto_backup_last_seen_remote_v1';
 
   final ValueNotifier<bool> connectedNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<int> intervalHoursNotifier = ValueNotifier<int>(2);
@@ -53,7 +54,9 @@ class AutoBackupScheduler {
 
   Timer? _dailyTimer;
   Timer? _periodicTimer;
+  Timer? _remoteCheckTimer;
   bool _isRunning = false;
+  DateTime? _latestSeenRemoteTime;
 
   void _addNotice(
     String title,
@@ -79,6 +82,12 @@ class AutoBackupScheduler {
     _scheduleNextDailyRun();
     await refreshStatus();
     _restartPeriodicTimer();
+    _remoteCheckTimer?.cancel();
+    // Lightweight read-only check every 5 minutes for OTHER devices' uploads.
+    _remoteCheckTimer = Timer.periodic(
+      const Duration(minutes: 5),
+      (_) => unawaited(checkForRemoteBackups()),
+    );
   }
 
   Future<void> refreshStatus() async {
@@ -150,6 +159,8 @@ class AutoBackupScheduler {
     _dailyTimer = null;
     _periodicTimer?.cancel();
     _periodicTimer = null;
+    _remoteCheckTimer?.cancel();
+    _remoteCheckTimer = null;
   }
 
   /// Fast change-detection fingerprint across all Part 1 operational tables.
@@ -211,6 +222,48 @@ class AutoBackupScheduler {
     } catch (_) {}
   }
 
+  /// Read-only check for newer backups uploaded by OTHER devices on Google Drive.
+  /// Never silently overwrites local data — raises a clear notification so user
+  /// can restore/sync safely!
+  Future<void> checkForRemoteBackups() async {
+    try {
+      final signedIn = await GoogleDriveAuthService.instance.isSignedIn();
+      connectedNotifier.value = signedIn;
+      if (!signedIn) return;
+
+      final remote = await MergeEngine.instance.checkLatestRemoteUpload();
+      if (remote == null) return;
+
+      final savedRaw = await _readSetting(_kLastSeenRemoteAt);
+      final savedDt = savedRaw == null ? null : DateTime.tryParse(savedRaw)?.toUtc();
+      if (savedDt != null && !remote.modifiedTime.isAfter(savedDt)) {
+        return; // Already synced/seen this remote upload.
+      }
+
+      _latestSeenRemoteTime = remote.modifiedTime;
+      final localTime = remote.modifiedTime.toLocal();
+      final msg =
+          '${remote.deviceName} ne naya backup Google Drive par upload kiya (${localTime.hour.toString().padLeft(2, "0")}:${localTime.minute.toString().padLeft(2, "0")}). Kripya "Sync & Merge Devices" se restore karein!';
+      if (remoteUpdateNotifier.value != msg) {
+        remoteUpdateNotifier.value = msg;
+        _addNotice(
+          'Naya Backup Available (Restore Karein!)',
+          msg,
+          isSuccess: true,
+        );
+      }
+    } catch (e) {
+      debugPrint('Remote check skipped/offline: $e');
+    }
+  }
+
+  /// Marks the latest remote backup as seen/restored and clears the banner.
+  Future<void> markRemoteBackupSynced() async {
+    final ts = (_latestSeenRemoteTime ?? DateTime.now().toUtc()).toIso8601String();
+    await _writeSetting(_kLastSeenRemoteAt, ts);
+    remoteUpdateNotifier.value = null;
+  }
+
   /// Runs safely on app startup: flushes offline queue & checks other devices.
   Future<void> runStartupCatchUp() async {
     if (_isRunning) return;
@@ -226,18 +279,13 @@ class AutoBackupScheduler {
         return;
       }
       await BackupService.instance.flushOfflineQueue();
-      final merged = await MergeEngine.instance.syncAndMergeFromOtherDevices();
-      if (merged.inserted > 0 || merged.updated > 0) {
-        final msg =
-            'New data synced from another device: +${merged.inserted} new, ~${merged.updated} updated!';
-        remoteUpdateNotifier.value = msg;
-        _addNotice('Remote Update Synced', msg, isSuccess: true);
-      }
     } catch (e) {
       debugPrint('Startup sync skipped/offline: $e');
     } finally {
       _isRunning = false;
     }
+    // Separate read-only remote check so user gets a Restore notification!
+    await checkForRemoteBackups();
   }
 
   /// Smart backup: skips completely if NO data changed since last backup!
