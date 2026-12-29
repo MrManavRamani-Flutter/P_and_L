@@ -224,20 +224,24 @@ class _BackupSyncScreenState extends State<BackupSyncScreen> {
                   spacing: AppSpacing.sm,
                   runSpacing: AppSpacing.sm,
                   children: [
-                    AppPrimaryButton(
-                      label: 'Backup Now (If Changed)',
-                      icon: Icons.backup_outlined,
-                      isLoading: _busy,
-                      onPressed: _busy
-                          ? null
-                          : () => _runAction('Checking changes & backing up', () async {
-                                final didBackup = await sched.runBackupIfChanged(
-                                  reason: 'Manual Smart Backup',
-                                );
-                                return didBackup
-                                    ? 'New changes backed up & uploaded to Google Drive!'
-                                    : sched.statusNotifier.value;
-                              }),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: sched.hasPendingChangesNotifier,
+                      builder: (_, hasChanges, __) => AppPrimaryButton(
+                        label: hasChanges ? 'Backup Now (New Changes)' : 'Up to Date (No Changes)',
+                        icon: hasChanges ? Icons.backup_outlined : Icons.check_circle_outline,
+                        isLoading: _busy,
+                        onPressed: (_busy || !hasChanges)
+                            ? null
+                            : () => _runAction('Checking changes & backing up', () async {
+                                  final didBackup = await sched.runBackupIfChanged(
+                                    reason: 'Manual Smart Backup',
+                                  );
+                                  await _checkAuth();
+                                  return didBackup
+                                      ? 'New changes backed up & uploaded to Google Drive!'
+                                      : sched.statusNotifier.value;
+                                }),
+                      ),
                     ),
                     AppSecondaryButton(
                       label: 'Sync & Merge Devices',

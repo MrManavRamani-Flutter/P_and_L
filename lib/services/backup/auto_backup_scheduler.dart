@@ -46,6 +46,7 @@ class AutoBackupScheduler {
   final ValueNotifier<bool> connectedNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<int> intervalHoursNotifier = ValueNotifier<int>(2);
   final ValueNotifier<String?> lastBackupAtNotifier = ValueNotifier<String?>(null);
+  final ValueNotifier<bool> hasPendingChangesNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<String> statusNotifier =
       ValueNotifier<String>('Checking backup status...');
   final ValueNotifier<String?> remoteUpdateNotifier = ValueNotifier<String?>(null);
@@ -57,6 +58,8 @@ class AutoBackupScheduler {
   Timer? _remoteCheckTimer;
   bool _isRunning = false;
   DateTime? _latestSeenRemoteTime;
+  DateTime? _lastRemoteCheckAt;
+  static const Duration _remoteCheckCooldown = Duration(minutes: 2);
 
   void _addNotice(
     String title,
@@ -102,6 +105,15 @@ class AutoBackupScheduler {
         }
       }
       lastBackupAtNotifier.value = await _readSetting(_kLastBackupAt);
+      // Local-only check (0 Google Drive API calls) to show Up to Date vs Changes Ready
+      final total = await countTotalBusinessRecords();
+      if (total == 0) {
+        hasPendingChangesNotifier.value = false;
+      } else {
+        final curFp = await computeDataFingerprint();
+        final lastFp = await _readSetting(_kLastFingerprint);
+        hasPendingChangesNotifier.value = lastFp == null || curFp != lastFp;
+      }
       _updateStatusLine();
     } catch (_) {}
   }
@@ -223,13 +235,18 @@ class AutoBackupScheduler {
   }
 
   /// Read-only check for newer backups uploaded by OTHER devices on Google Drive.
-  /// Never silently overwrites local data — raises a clear notification so user
-  /// can restore/sync safely!
-  Future<void> checkForRemoteBackups() async {
+  /// Throttled locally (2-min cooldown) so Drive API quota is NEVER spammed!
+  Future<void> checkForRemoteBackups({bool force = false}) async {
+    if (!force &&
+        _lastRemoteCheckAt != null &&
+        DateTime.now().difference(_lastRemoteCheckAt!) < _remoteCheckCooldown) {
+      return; // Skip redundant Drive API call within cooldown window.
+    }
     try {
       final signedIn = await GoogleDriveAuthService.instance.isSignedIn();
       connectedNotifier.value = signedIn;
       if (!signedIn) return;
+      _lastRemoteCheckAt = DateTime.now();
 
       final remote = await MergeEngine.instance.checkLatestRemoteUpload();
       if (remote == null) return;
@@ -335,9 +352,10 @@ class AutoBackupScheduler {
       final lastFp = await _readSetting(_kLastFingerprint);
 
       if (!force && lastFp != null && lastFp == currentFp) {
-        final msg = '$reason: Koi naya change nahi mila — duplicate backup skip kiya gaya.';
+        hasPendingChangesNotifier.value = false;
+        final msg = '$reason: Already backed up — koi naya change nahi (0 Drive API calls).';
         statusNotifier.value = msg;
-        _addNotice('Backup Skipped (No Changes)', msg);
+        _addNotice('Up to Date (Skipped)', msg);
         return false;
       }
 
@@ -361,6 +379,7 @@ class AutoBackupScheduler {
       await _writeSetting(_kLastFingerprint, currentFp);
       await _writeSetting(_kLastBackupAt, nowIso);
       lastBackupAtNotifier.value = nowIso;
+      hasPendingChangesNotifier.value = false;
 
       final okMsg = signedIn
           ? 'Backup verified & uploaded to Google Drive!'
