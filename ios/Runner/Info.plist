@@ -28,6 +28,12 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Camera is used to scan piece QR codes for automatic Inward and Outward stock entries.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Photo library access is used to save generated QR code images.</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>GIDClientID</key>
 	<string>1090999806977-92f29l6gvrd1i1mam1cgni3dlgeptn3d.apps.googleusercontent.com</string>
 	<key>CFBundleURLTypes</key>
