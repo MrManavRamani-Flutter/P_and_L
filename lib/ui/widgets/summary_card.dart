@@ -40,55 +40,56 @@ class SummaryCard extends StatelessWidget {
         ? accentColor.withValues(alpha: 0.22)
         : (tintBackground ?? accentColor.withValues(alpha: 0.10));
 
-    final cardBody = Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md + 2,
-        vertical: AppSpacing.md,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(7),
-                decoration: BoxDecoration(
-                  color: badgeBg,
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+    final cardBody = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 124),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md + 2,
+          vertical: AppSpacing.md,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: badgeBg,
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                  ),
+                  child: Icon(icon, color: accentColor, size: 18),
                 ),
-                child: Icon(icon, color: accentColor, size: 18),
-              ),
-              const SizedBox(width: AppSpacing.sm + 2),
-              Expanded(
-                child: Text(
-                  title,
-                  softWrap: true,
-                  style: textTheme.labelMedium?.copyWith(
-                    color: secondary,
-                    fontWeight: FontWeight.w600,
-                    height: 1.25,
+                const SizedBox(width: AppSpacing.sm + 2),
+                Expanded(
+                  child: Text(
+                    title,
+                    softWrap: true,
+                    style: textTheme.labelMedium?.copyWith(
+                      color: secondary,
+                      fontWeight: FontWeight.w600,
+                      height: 1.25,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.sm + 4),
-          Text(
-            value,
-            softWrap: true,
-            style: textTheme.headlineMedium?.copyWith(
-              color: accentColor,
-              fontWeight: FontWeight.w700,
-              fontSize: 22,
-              height: 1.2,
+              ],
             ),
-          ),
-          if (subtitle != null && subtitle!.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.sm + 4),
+            Text(
+              value,
+              softWrap: true,
+              style: textTheme.headlineMedium?.copyWith(
+                color: accentColor,
+                fontWeight: FontWeight.w700,
+                fontSize: 22,
+                height: 1.2,
+              ),
+            ),
             const SizedBox(height: 6),
             Text(
-              subtitle!,
+              (subtitle != null && subtitle!.isNotEmpty) ? subtitle! : ' ',
               softWrap: true,
               style: textTheme.bodySmall?.copyWith(
                 color: muted,
@@ -97,7 +98,7 @@ class SummaryCard extends StatelessWidget {
               ),
             ),
           ],
-        ],
+        ),
       ),
     );
 

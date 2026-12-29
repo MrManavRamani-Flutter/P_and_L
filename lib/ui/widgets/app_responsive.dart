@@ -19,7 +19,8 @@ class AppResponsive {
 }
 
 /// Auto-wrapping responsive grid that adjusts column count to available width.
-/// Never clips or overflows children, and keeps all card content fully visible.
+/// Every card in the same row shares the EXACT same height (`IntrinsicHeight`)
+/// and width, so KPI cards never look jagged or uneven.
 class ResponsiveGrid extends StatelessWidget {
   final List<Widget> children;
   final double minItemWidth;
@@ -38,6 +39,7 @@ class ResponsiveGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (children.isEmpty) return const SizedBox.shrink();
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxW = constraints.maxWidth.isFinite
@@ -45,19 +47,45 @@ class ResponsiveGrid extends StatelessWidget {
             : MediaQuery.sizeOf(context).width;
         final rawCols = ((maxW + spacing) / (minItemWidth + spacing)).floor();
         final cols = rawCols.clamp(1, maxColumns);
-        final itemWidth = (maxW - (spacing * (cols - 1))) / cols;
 
-        return Wrap(
-          spacing: spacing,
-          runSpacing: runSpacing,
-          children: children
-              .map(
-                (child) => SizedBox(
-                  width: cols == 1 ? maxW : itemWidth,
-                  child: child,
-                ),
-              )
-              .toList(),
+        if (cols == 1) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0) SizedBox(height: runSpacing),
+                children[i],
+              ],
+            ],
+          );
+        }
+
+        final rows = <Widget>[];
+        for (var i = 0; i < children.length; i += cols) {
+          if (i > 0) rows.add(SizedBox(height: runSpacing));
+          final rowChildren = <Widget>[];
+          for (var c = 0; c < cols; c++) {
+            if (c > 0) rowChildren.add(SizedBox(width: spacing));
+            final idx = i + c;
+            rowChildren.add(
+              Expanded(
+                child: idx < children.length ? children[idx] : const SizedBox.shrink(),
+              ),
+            );
+          }
+          rows.add(
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: rowChildren,
+              ),
+            ),
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: rows,
         );
       },
     );
