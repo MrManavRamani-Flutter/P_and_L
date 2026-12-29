@@ -46,6 +46,33 @@ class AuditLogEntry {
       );
 }
 
+class DeviceProfileRecord {
+  final String deviceId;
+  final String userName;
+  final String phoneNumber;
+  final String platform;
+  final String firstSeenAt;
+  final String lastSeenAt;
+
+  const DeviceProfileRecord({
+    required this.deviceId,
+    required this.userName,
+    required this.phoneNumber,
+    required this.platform,
+    required this.firstSeenAt,
+    required this.lastSeenAt,
+  });
+
+  factory DeviceProfileRecord.fromMap(Map<String, Object?> m) => DeviceProfileRecord(
+        deviceId: (m['device_id'] as String?) ?? 'UNKNOWN',
+        userName: (m['user_name'] as String?) ?? 'Unknown',
+        phoneNumber: (m['phone_number'] as String?) ?? '',
+        platform: (m['platform'] as String?) ?? '',
+        firstSeenAt: (m['first_seen_at'] as String?) ?? '',
+        lastSeenAt: (m['last_seen_at'] as String?) ?? '',
+      );
+}
+
 class StorageStats {
   final int liveDbBytes;
   final int externalBackupBytes;
@@ -91,6 +118,17 @@ class AuditLogService {
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC)',
     );
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS device_profiles (
+        device_id TEXT PRIMARY KEY,
+        user_name TEXT NOT NULL,
+        phone_number TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        first_seen_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
     _tableReady = true;
   }
 
@@ -151,6 +189,91 @@ class AuditLogService {
   Future<void> setActiveOperator(String name) async {
     final g = await _readGate();
     g['operator_name'] = name.trim();
+    await _writeGate(g);
+  }
+
+  /// Checks whether the first-time user profile (Name & Phone) is completed on THIS device.
+  Future<bool> hasCompletedProfile() async {
+    final g = await _readGate();
+    return g['profile_completed'] == true;
+  }
+
+  /// Saves Name & Phone for THIS device (locally + synced `device_profiles` SQLite table).
+  /// Never stores passwords/PINs in SQLite!
+  Future<void> saveDeviceProfile({
+    required String userName,
+    required String phoneNumber,
+  }) async {
+    final cleanName = userName.trim();
+    final cleanPhone = phoneNumber.trim();
+    final now = AppDateUtils.nowIsoUtc();
+    final devId = DeviceInfoUtils.deviceId;
+    final platform = Platform.operatingSystem;
+
+    final g = await _readGate();
+    g['operator_name'] = cleanName;
+    g['phone_number'] = cleanPhone;
+    g['profile_completed'] = true;
+    await _writeGate(g);
+
+    final db = await AppDatabase.instance.database;
+    await _ensureTable(db);
+    final existing = await db.query(
+      'device_profiles',
+      where: 'device_id = ?',
+      whereArgs: [devId],
+      limit: 1,
+    );
+    final firstSeen =
+        existing.isNotEmpty ? (existing.first['first_seen_at'] as String? ?? now) : now;
+    await db.insert(
+      'device_profiles',
+      {
+        'device_id': devId,
+        'user_name': cleanName,
+        'phone_number': cleanPhone,
+        'platform': platform,
+        'first_seen_at': firstSeen,
+        'last_seen_at': now,
+        'updated_at': now,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await log(
+      action: 'CREATE',
+      table: 'device_profiles',
+      recordId: devId,
+      summary: 'Profile setup saved: $cleanName ($cleanPhone)',
+    );
+  }
+
+  Future<List<DeviceProfileRecord>> getDeviceProfiles() async {
+    final db = await AppDatabase.instance.database;
+    await _ensureTable(db);
+    final rows = await db.query('device_profiles', orderBy: 'last_seen_at DESC');
+    return rows.map(DeviceProfileRecord.fromMap).toList();
+  }
+
+  /// Owner-only private device nicknames — stored ONLY inside `dev_owner_gate.json`
+  /// on THIS device. NEVER synced or visible to anyone else!
+  Future<Map<String, String>> getDeviceNicknames() async {
+    final g = await _readGate();
+    final raw = g['device_nicknames'];
+    if (raw is Map) {
+      return raw.map((k, v) => MapEntry(k.toString(), v.toString()));
+    }
+    return <String, String>{};
+  }
+
+  Future<void> setDeviceNickname(String deviceId, String nickname) async {
+    final g = await _readGate();
+    final map = Map<String, String>.from(await getDeviceNicknames());
+    if (nickname.trim().isEmpty) {
+      map.remove(deviceId);
+    } else {
+      map[deviceId] = nickname.trim();
+    }
+    g['device_nicknames'] = map;
     await _writeGate(g);
   }
 
@@ -274,3 +397,4 @@ class AuditLogService {
     );
   }
 }
+

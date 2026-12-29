@@ -5,9 +5,11 @@ import 'core/theme/app_theme.dart';
 import 'services/branding/app_branding_service.dart';
 import 'services/branding/app_theme_service.dart';
 import 'services/security/app_lock_service.dart';
+import 'services/security/audit_log_service.dart';
 import 'ui/screens/app_loading_screen.dart';
 import 'ui/screens/home_shell.dart';
 import 'ui/screens/lock_screen.dart';
+import 'ui/screens/profile_setup_screen.dart';
 
 /// Root app widget with startup Lock Gate.
 ///
@@ -22,6 +24,7 @@ class EmbroideryProApp extends StatefulWidget {
 
 class _EmbroideryProAppState extends State<EmbroideryProApp> {
   bool _checkingLock = true;
+  bool _needsProfile = false;
   bool _needsUnlock = false;
 
   @override
@@ -31,10 +34,12 @@ class _EmbroideryProAppState extends State<EmbroideryProApp> {
   }
 
   Future<void> _checkLock() async {
+    final hasProfile = await AuditLogService.instance.hasCompletedProfile();
     final enabled = await AppLockService.instance.isLockEnabled();
     final hasPin = await AppLockService.instance.hasPinConfigured();
     if (!mounted) return;
     setState(() {
+      _needsProfile = !hasProfile;
       _needsUnlock = enabled && hasPin && !AppLockService.instance.isUnlockedThisSession;
       _checkingLock = false;
     });
@@ -62,9 +67,16 @@ class _EmbroideryProAppState extends State<EmbroideryProApp> {
               ),
               home: _checkingLock
                   ? const AppLoadingScreen(message: 'Checking security lock settings...')
-                  : _needsUnlock
-                      ? LockScreen(onUnlocked: () => setState(() => _needsUnlock = false))
-                      : HomeShell(onLockNow: _lockNow),
+                  : _needsProfile
+                      ? ProfileSetupScreen(
+                          onCompleted: () => setState(() {
+                            _needsProfile = false;
+                            _needsUnlock = false;
+                          }),
+                        )
+                      : _needsUnlock
+                          ? LockScreen(onUnlocked: () => setState(() => _needsUnlock = false))
+                          : HomeShell(onLockNow: _lockNow),
             );
           },
         );

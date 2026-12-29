@@ -40,6 +40,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _appNameCtrl = TextEditingController();
   final _defaultRowsCtrl = TextEditingController();
   final _pinCtrl = TextEditingController();
+  final _confirmPinCtrl = TextEditingController();
+  final _hintCtrl = TextEditingController();
   final _questionCtrl = TextEditingController(text: 'What is your factory city name?');
   final _answerCtrl = TextEditingController();
   final _currentPinCtrl = TextEditingController();
@@ -64,6 +66,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _appNameCtrl.dispose();
     _defaultRowsCtrl.dispose();
     _pinCtrl.dispose();
+    _confirmPinCtrl.dispose();
+    _hintCtrl.dispose();
     _questionCtrl.dispose();
     _answerCtrl.dispose();
     _currentPinCtrl.dispose();
@@ -115,10 +119,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _setupLock() async {
     final pin = _pinCtrl.text.trim();
+    final confirmPin = _confirmPinCtrl.text.trim();
+    final hint = _hintCtrl.text.trim();
     final question = _questionCtrl.text.trim();
     final answer = _answerCtrl.text.trim();
     if (pin.length < 4 || question.isEmpty || answer.isEmpty) {
       AppSnackbar.warning(context, 'Enter PIN (4+ chars), security question, and answer.');
+      return;
+    }
+    if (pin != confirmPin) {
+      AppSnackbar.error(context, 'PIN and Confirm / Retype PIN do not match!');
       return;
     }
     try {
@@ -126,8 +136,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         pin: pin,
         securityQuestion: question,
         securityAnswer: answer,
+        pinHint: hint,
       );
       _pinCtrl.clear();
+      _confirmPinCtrl.clear();
+      _hintCtrl.clear();
       _answerCtrl.clear();
       await _load();
       if (!mounted) return;
@@ -653,6 +666,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   hint: 'Minimum 4 digits/chars',
                   prefixIcon: Icons.lock_outline,
                   obscureText: true,
+                ),
+                const SizedBox(height: AppSpacing.md),
+                AppTextField(
+                  controller: _confirmPinCtrl,
+                  label: 'Confirm / Retype PIN',
+                  hint: 'Re-enter exact same PIN',
+                  prefixIcon: Icons.lock_outline,
+                  obscureText: true,
+                ),
+                const SizedBox(height: AppSpacing.md),
+                AppTextField(
+                  controller: _hintCtrl,
+                  label: 'Password Hint (Optional)',
+                  hint: 'Shown on Lock Screen if forgotten',
+                  prefixIcon: Icons.lightbulb_outline,
                 ),
                 const SizedBox(height: AppSpacing.md),
                 AppTextField(

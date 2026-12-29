@@ -24,7 +24,9 @@ class _LockScreenState extends State<LockScreen> {
   bool _forgotMode = false;
   bool _answerVerified = false;
   bool _busy = false;
+  bool _showHint = false;
   String? _securityQuestion;
+  String? _pinHint;
 
   @override
   void initState() {
@@ -42,7 +44,13 @@ class _LockScreenState extends State<LockScreen> {
 
   Future<void> _loadQuestion() async {
     final q = await AppLockService.instance.getSecurityQuestion();
-    if (mounted) setState(() => _securityQuestion = q);
+    final h = await AppLockService.instance.getPinHint();
+    if (mounted) {
+      setState(() {
+        _securityQuestion = q;
+        _pinHint = h;
+      });
+    }
   }
 
   Future<void> _unlock() async {
@@ -141,6 +149,23 @@ class _LockScreenState extends State<LockScreen> {
           isLoading: _busy,
           onPressed: _unlock,
         ),
+        if (_pinHint != null && _pinHint!.trim().isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.sm),
+          if (_showHint)
+            AppInfoBanner(
+              title: 'Password Hint',
+              message: _pinHint!,
+              tone: AppStatusTone.warning,
+              icon: Icons.lightbulb_outline,
+            )
+          else
+            AppSecondaryButton(
+              label: 'Show Password Hint',
+              icon: Icons.lightbulb_outline,
+              fullWidth: true,
+              onPressed: () => setState(() => _showHint = true),
+            ),
+        ],
         const SizedBox(height: AppSpacing.sm),
         AppSecondaryButton(
           label: 'Forgot PIN?',

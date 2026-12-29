@@ -29,6 +29,7 @@ class AppLockService {
   static const String _kPinHash = 'app_lock_pin_hash_v1';
   static const String _kQuestion = 'app_lock_security_question_v1';
   static const String _kAnswerHash = 'app_lock_answer_hash_v1';
+  static const String _kPinHint = 'app_lock_pin_hint_v1';
 
   bool _unlockedThisSession = false;
 
@@ -115,17 +116,23 @@ class AppLockService {
   }
 
   Future<String?> getSecurityQuestion() => _read(_kQuestion);
+  Future<String?> getPinHint() => _read(_kPinHint);
+  Future<void> setPinHint(String hint) => _write(_kPinHint, hint.trim());
 
   Future<void> setupLock({
     required String pin,
     required String securityQuestion,
     required String securityAnswer,
+    String? pinHint,
   }) async {
     final salt = _generateSalt();
     await _write(_kSalt, salt);
     await _write(_kPinHash, _hashWithSalt(pin, salt));
     await _write(_kQuestion, securityQuestion.trim());
     await _write(_kAnswerHash, _hashWithSalt(securityAnswer, salt));
+    if (pinHint != null && pinHint.trim().isNotEmpty) {
+      await _write(_kPinHint, pinHint.trim());
+    }
     await _write(_kEnabled, 'true');
     _unlockedThisSession = true;
   }
@@ -177,6 +184,7 @@ class AppLockService {
     await _delete(_kPinHash);
     await _delete(_kQuestion);
     await _delete(_kAnswerHash);
+    await _delete(_kPinHint);
     _unlockedThisSession = true;
   }
 

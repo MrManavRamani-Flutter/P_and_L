@@ -26,6 +26,9 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
   bool _driveLoading = false;
   String _actionFilter = 'ALL';
   List<AuditLogEntry> _logs = [];
+  List<DeviceProfileRecord> _profiles = [];
+  Map<String, String> _nicknames = {};
+  List<String> _driveDevices = [];
   List<Map<String, Object?>> _mergeLogs = [];
   List<Map<String, Object?>> _conflictLogs = [];
   StorageStats? _stats;
@@ -47,6 +50,8 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
   Future<void> _load() async {
     final op = await AuditLogService.instance.getActiveOperator();
     final logs = await AuditLogService.instance.getRecentLogs();
+    final profiles = await AuditLogService.instance.getDeviceProfiles();
+    final nicknames = await AuditLogService.instance.getDeviceNicknames();
     final merges = await AuditLogService.instance.getMergeLogs();
     final conflicts = await AuditLogService.instance.getConflictLogs();
     final stats = await AuditLogService.instance.getStorageStats();
@@ -54,11 +59,61 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
     setState(() {
       _operatorCtrl.text = op;
       _logs = logs;
+      _profiles = profiles;
+      _nicknames = nicknames;
       _mergeLogs = merges;
       _conflictLogs = conflicts;
       _stats = stats;
       _loading = false;
     });
+  }
+
+  Future<void> _editNicknameDialog(String deviceId) async {
+    final ctrl = TextEditingController(text: _nicknames[deviceId] ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Private Nickname — $deviceId'),
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Yeh nickname SIRF aapko is device par dikhega (kisi aur user ko kabhi display nahi hoga).',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              AppTextField(
+                label: 'Nickname',
+                hint: 'e.g. Office Main PC, Rahul Phone',
+                controller: ctrl,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Save Private Nickname'),
+          ),
+        ],
+      ),
+    );
+    final newName = ctrl.text.trim();
+    ctrl.dispose();
+    if (ok == true) {
+      await AuditLogService.instance.setDeviceNickname(deviceId, newName);
+      await _load();
+      if (mounted) {
+        AppSnackbar.success(context, 'Private nickname saved for $deviceId!');
+      }
+    }
   }
 
   Future<void> _inspectDriveFiles() async {
@@ -90,7 +145,12 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
       }
       final devices = await GoogleDriveService.instance.listDeviceSyncFolders();
       lines.add('DeviceSync Folders: ${devices.isEmpty ? "None yet" : devices.join(", ")}');
-      if (mounted) setState(() => _driveSummary = lines);
+      if (mounted) {
+        setState(() {
+          _driveSummary = lines;
+          _driveDevices = devices;
+        });
+      }
     } catch (e) {
       if (mounted) AppSnackbar.error(context, 'Drive check error: $e');
     } finally {
@@ -133,8 +193,22 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
       byUser[key] = (byUser[key] ?? 0) + 1;
     }
 
+    // Merge all known device IDs separately (profiles + logs + Drive DeviceSync)
+    final allDeviceIds = <String>{
+      DeviceInfoUtils.deviceId,
+      ..._profiles.map((p) => p.deviceId),
+      ..._logs.map((l) => l.deviceId),
+      ..._driveDevices,
+    }.toList()
+      ..sort();
+    final profileMap = {for (final p in _profiles) p.deviceId: p};
+    final actionCountByDevice = <String, int>{};
+    for (final l in _logs) {
+      actionCountByDevice[l.deviceId] = (actionCountByDevice[l.deviceId] ?? 0) + 1;
+    }
+
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         appBar: AppBar(
           title: const Row(
@@ -157,6 +231,7 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
             indicatorColor: Colors.white,
             tabs: [
               Tab(icon: Icon(Icons.history_outlined), text: 'Audit Log'),
+              Tab(icon: Icon(Icons.devices_outlined), text: 'Devices'),
               Tab(icon: Icon(Icons.cloud_outlined), text: 'Drive & Storage'),
               Tab(icon: Icon(Icons.badge_outlined), text: 'Operators & PIN'),
             ],
@@ -252,7 +327,68 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
                     ],
                   ),
 
-                  // --- TAB 2: DRIVE & STORAGE ---
+                  // --- TAB 2: CONNECTED DEVICES & PRIVATE NICKNAMES ---
+                  AppPageContainer(
+                    title: 'Connected Devices (${allDeviceIds.length})',
+                    subtitle: 'Private nicknames sirf aapko dikhte hain (kabhi sync/share nahi hote)',
+                    children: [
+                      const AppInfoBanner(
+                        title: 'Owner-Only Device Manager',
+                        message:
+                            'Har device ka User Name, Phone Number, Platform, Last Seen & Total Actions yahan dikhta hai. Edit icon dabakar apna private nickname set karein.',
+                        tone: AppStatusTone.info,
+                        icon: Icons.devices_outlined,
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      AppDataTable(
+                        columnSpacing: 14,
+                        columns: const [
+                          'Private\nNickname',
+                          'Device ID',
+                          'User\nName',
+                          'Phone\nNumber',
+                          'Platform',
+                          'Actions',
+                          'Last\nActive',
+                          'Set\nName',
+                        ],
+                        rows: allDeviceIds.map((devId) {
+                          final prof = profileMap[devId];
+                          final nick = _nicknames[devId] ?? '';
+                          final acts = actionCountByDevice[devId] ?? 0;
+                          final isThis = devId == DeviceInfoUtils.deviceId;
+                          return [
+                            nick.isNotEmpty
+                                ? AppStatusBadge(label: nick, tone: AppStatusTone.success)
+                                : const Text('—', style: TextStyle(color: AppColors.textMuted)),
+                            Text(
+                              isThis ? '$devId (This)' : devId,
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            Text(prof?.userName ?? '—'),
+                            Text(prof?.phoneNumber.isNotEmpty == true ? prof!.phoneNumber : '—'),
+                            Text(prof?.platform.isNotEmpty == true ? prof!.platform : '—'),
+                            Text('$acts'),
+                            Text(prof != null ? _fmtIso(prof.lastSeenAt) : '—'),
+                            IconButton(
+                              tooltip: 'Set Private Nickname',
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                              onPressed: () => _editNicknameDialog(devId),
+                            ),
+                          ];
+                        }).toList(),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      AppPrimaryButton(
+                        label: 'Refresh Remote Drive Devices',
+                        icon: Icons.cloud_sync_outlined,
+                        isLoading: _driveLoading,
+                        onPressed: _driveLoading ? null : _inspectDriveFiles,
+                      ),
+                    ],
+                  ),
+
+                  // --- TAB 3: DRIVE & STORAGE ---
                   AppPageContainer(
                     title: 'Google Drive Structure & Storage',
                     subtitle: '4-Tier clean folder layout + live local & cloud storage inspector',
@@ -429,3 +565,4 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
     );
   }
 }
+

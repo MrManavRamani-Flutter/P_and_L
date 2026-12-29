@@ -122,6 +122,7 @@ class MergeEngine {
       ['silai_lots', 'lot_uuid', 'updated_at'],
       ['emb_programs', 'emb_uuid', 'updated_at'],
       ['monthly_stock_snapshots', 'snapshot_uuid', 'closed_at'],
+      ['device_profiles', 'device_id', 'updated_at'],
     ];
 
     try {
