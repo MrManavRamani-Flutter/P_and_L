@@ -99,6 +99,18 @@ class ProductionManagerService {
   // --- Exact formulas mirroring `Production Manager.html` ---
   double n2(num x) => (x * 100).round() / 100.0;
 
+  int nextPlanNo(Map<String, dynamic> state) {
+    final plans = (state['plans'] as List?) ?? const [];
+    var maxNo = 0;
+    for (final p in plans) {
+      if (p is Map) {
+        final no = (p['no'] as num?)?.toInt() ?? 0;
+        if (no > maxNo) maxNo = no;
+      }
+    }
+    return maxNo + 1;
+  }
+
   double fabricTotalMeters(Map<String, dynamic> f) {
     final tps = (f['tps'] as List?) ?? const [];
     return n2(tps.fold<double>(0, (s, v) => s + ((v as num?)?.toDouble() ?? 0)));
@@ -121,16 +133,17 @@ class ProductionManagerService {
     double u = 0;
     for (final j in jobs) {
       if (j is! Map) continue;
-      if (j['stage'] == 'Press') continue;
+      final stage = '${j['stage'] ?? ''}'.trim().toLowerCase();
+      if (stage == 'press') continue;
       final p = plans.cast<Map?>().firstWhere(
             (x) => x != null && x['no'] == j['plan'],
             orElse: () => null,
           );
       if (p == null) continue;
-      final part = j['part'];
-      final fid = part == 'Dupatta'
+      final part = '${j['part'] ?? ''}'.trim().toLowerCase();
+      final fid = part == 'dupatta'
           ? p['dfab']
-          : part == 'Inner'
+          : part == 'inner'
               ? p['ifab']
               : p['fab'];
       if (fid == fabricId) {
@@ -151,11 +164,24 @@ class ProductionManagerService {
     return n2(fabricTotalMeters(f) - fabricUsedMeters(state, id) - fabricDamagedMeters(state, id) + repl);
   }
 
+  double fabricAvailableValue(Map<String, dynamic> state, Map<String, dynamic> f) {
+    final rate = (f['rate'] as num?)?.toDouble() ?? 0;
+    return n2(max(0, fabricAvailableMeters(state, f)) * rate);
+  }
+
+  double fabricTotalValue(Map<String, dynamic> f) {
+    final rate = (f['rate'] as num?)?.toDouble() ?? 0;
+    return n2(fabricTotalMeters(f) * rate);
+  }
+
   int daysSince(String? isoDate) {
     if (isoDate == null || isoDate.isEmpty) return 0;
     final dt = DateTime.tryParse(isoDate);
     if (dt == null) return 0;
-    return max(0, DateTime.now().difference(dt).inDays);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(dt.year, dt.month, dt.day);
+    return max(0, today.difference(target).inDays);
   }
 
   double jobReceivedPcs(Map<String, dynamic> j) {
@@ -171,6 +197,30 @@ class ProductionManagerService {
     return max(0, n2(sent - jobReceivedPcs(j)));
   }
 
+  Map<String, ({int challans, double pendingPcs})> pendingByStage(Map<String, dynamic> state) {
+    final jobs = (state['jobs'] as List?) ?? const [];
+    final out = <String, ({int challans, double pendingPcs})>{};
+    for (final j in jobs) {
+      if (j is! Map || j['closed'] == true) continue;
+      final jm = Map<String, dynamic>.from(j);
+      final pend = jobPendingPcs(jm);
+      if (pend <= 0) continue;
+      final stage = '${j['stage'] ?? 'Job Work'}'.trim();
+      final key = stage.isEmpty ? 'Job Work' : stage;
+      final prev = out[key] ?? (challans: 0, pendingPcs: 0.0);
+      out[key] = (challans: prev.challans + 1, pendingPcs: n2(prev.pendingPcs + pend));
+    }
+    return out;
+  }
+
+  double planTotalPcs(Map<String, dynamic> p) {
+    final designs = (p['designs'] as List?) ?? const [];
+    return n2(designs.fold<double>(
+      0,
+      (s, d) => s + ((d is Map ? (d['pcs'] as num?)?.toDouble() : 0) ?? 0),
+    ));
+  }
+
   double planTotalMeters(Map<String, dynamic> p) {
     final front = (p['f'] as num?)?.toDouble() ?? 0;
     final back = (p['b'] as num?)?.toDouble() ?? 0;
@@ -179,11 +229,23 @@ class ProductionManagerService {
     final dupatta = (p['d'] as num?)?.toDouble() ?? 0;
     final inner = (p['inr'] as num?)?.toDouble() ?? 0;
     final perPc = front + back + sleeve + bottom + dupatta + inner;
-    final designs = (p['designs'] as List?) ?? const [];
-    final totalPcs = designs.fold<double>(
-      0,
-      (s, d) => s + ((d is Map ? (d['pcs'] as num?)?.toDouble() : 0) ?? 0),
-    );
-    return n2(totalPcs * perPc);
+    return n2(planTotalPcs(p) * perPc);
+  }
+
+  String exportJsonString(Map<String, dynamic> state) {
+    const encoder = JsonEncoder.withIndent('  ');
+    return encoder.convert(state);
+  }
+
+  Map<String, dynamic> normalizeState(Map<String, dynamic> raw) {
+    return {
+      'fabrics': List<dynamic>.from((raw['fabrics'] as List?) ?? const []),
+      'plans': List<dynamic>.from((raw['plans'] as List?) ?? const []),
+      'jobs': List<dynamic>.from((raw['jobs'] as List?) ?? const []),
+      'inward': List<dynamic>.from((raw['inward'] as List?) ?? const []),
+      'returns': List<dynamic>.from((raw['returns'] as List?) ?? const []),
+      'damages': List<dynamic>.from((raw['damages'] as List?) ?? const []),
+      'nextChallanNo': (raw['nextChallanNo'] as num?)?.toInt() ?? 1,
+    };
   }
 }

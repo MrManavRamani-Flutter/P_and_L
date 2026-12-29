@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -9,10 +10,16 @@ import '../../core/utils/date_utils.dart';
 import '../../services/production/production_manager_service.dart';
 import '../widgets/widgets.dart';
 
-/// Complete **Production Manager** module (mirrors `Production Manager.html`
-/// inside the app with ZERO changes to existing Stock / In-Sale / Silai / EMB UI!).
-/// 100% stored in SQLite (`production_manager_docs`) so Google Drive Backup &
-/// Sync automatically includes every Fabric, Plan, Job Work, Inward & Return.
+/// Fully upgraded **Production Manager** module (100% compatible with
+/// `Production Manager.html` `pm2` JSON schema & Google Drive backup/merge).
+///
+/// Features:
+/// - Home Dashboard with KPIs, Fabric Value, Quick Actions, Stage-wise Workload & Pending Alerts
+/// - Fabric Stock: Search, Add/Edit/Delete, TP breakdown, Used/Damaged/Available m, Replacement m, Value (₹)
+/// - Planning: Multi-design plans, Main/Dupatta/Inner fabrics, live Meter Requirement vs Available, Edit/Delete, 1-click Move to Job Work
+/// - Job Work: Search, Process & Status filters, Add/Edit/Delete, Receive with Lot History & Fabric Return (m), Auto-Close, Close/Reopen
+/// - Return / Damage: Search, Fabric & Status filters, Add/Edit/Delete, 1-tap Pending ↔ Settled toggle
+/// - Import & Export JSON Backup (safe replace confirmation)
 class ProductionManagerScreen extends StatefulWidget {
   const ProductionManagerScreen({super.key});
 
@@ -21,9 +28,38 @@ class ProductionManagerScreen extends StatefulWidget {
 }
 
 class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
+  static const List<String> _stages = [
+    'Cutting',
+    'Embroidery',
+    'Silai',
+    'Checking',
+    'Press',
+    'Job Work',
+  ];
+  static const List<String> _parts = [
+    'Full Suit',
+    'Front',
+    'Back',
+    'Sleeve',
+    'Bottom',
+    'Dupatta',
+    'Inner',
+    'Other',
+  ];
+
   final _svc = ProductionManagerService.instance;
   Map<String, dynamic> _state = ProductionManagerService.instance.emptyState();
   bool _loading = true;
+
+  // Filters & search state per tab
+  String _fabSearch = '';
+  String _planSearch = '';
+  String _jobSearch = '';
+  String _jobStageFilter = 'All';
+  String _jobStatusFilter = 'All'; // All | Open | Closed
+  String _damSearch = '';
+  dynamic _damFabFilter;
+  String _damStatusFilter = 'All'; // All | Pending | Settled
 
   @override
   void initState() {
@@ -51,10 +87,58 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
   }
 
   String _fabricName(dynamic id) {
+    if (id == null) return '—';
     for (final f in _list('fabrics')) {
       if (f['id'] == id) return '${f['name'] ?? 'Fabric'}';
     }
     return '—';
+  }
+
+  Map<String, dynamic>? _findFabric(dynamic id) {
+    if (id == null) return null;
+    for (final f in _list('fabrics')) {
+      if (f['id'] == id) return f;
+    }
+    return null;
+  }
+
+  Future<bool> _confirmDelete(String title, String message) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.loss),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _exportJsonBackup() async {
+    try {
+      final dateStr = AppDateUtils.toIsoDate(DateTime.now());
+      final fileName = 'OM_MAVTAR_Production_$dateStr.json';
+      final loc = await getSaveLocation(
+        suggestedName: fileName,
+        acceptedTypeGroups: const [
+          XTypeGroup(label: 'Production Manager JSON', extensions: ['json']),
+        ],
+      );
+      if (loc == null) return;
+      final bytes = Uint8List.fromList(utf8.encode(_svc.exportJsonString(_state)));
+      final xfile = XFile.fromData(bytes, name: fileName, mimeType: 'application/json');
+      await xfile.saveTo(loc.path);
+      if (mounted) AppSnackbar.success(context, 'Exported backup: $fileName');
+    } catch (e) {
+      if (mounted) AppSnackbar.error(context, 'Export failed: $e');
+    }
   }
 
   Future<void> _importHtmlJsonBackup() async {
@@ -70,15 +154,29 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
         if (mounted) AppSnackbar.error(context, 'Invalid Production Manager JSON backup.');
         return;
       }
-      _state = {
-        'fabrics': List<dynamic>.from(raw['fabrics'] as List),
-        'plans': List<dynamic>.from(raw['plans'] as List),
-        'jobs': List<dynamic>.from(raw['jobs'] as List),
-        'inward': List<dynamic>.from((raw['inward'] as List?) ?? const []),
-        'returns': List<dynamic>.from((raw['returns'] as List?) ?? const []),
-        'damages': List<dynamic>.from((raw['damages'] as List?) ?? const []),
-        'nextChallanNo': (raw['nextChallanNo'] as num?)?.toInt() ?? 1,
-      };
+      final hasExisting = _list('fabrics').isNotEmpty || _list('plans').isNotEmpty || _list('jobs').isNotEmpty;
+      if (hasExisting && mounted) {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Replace Production Data?'),
+            content: Text(
+              'Importing "${file.name}" will replace current Fabrics (${_list('fabrics').length}), '
+              'Plans (${_list('plans').length}) & Jobs (${_list('jobs').length}) with:\n\n'
+              '• Fabrics: ${(raw['fabrics'] as List).length}\n'
+              '• Plans: ${(raw['plans'] as List).length}\n'
+              '• Jobs: ${(raw['jobs'] as List).length}\n'
+              '• Damages: ${((raw['damages'] as List?) ?? const []).length}',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Replace & Import')),
+            ],
+          ),
+        );
+        if (ok != true) return;
+      }
+      _state = _svc.normalizeState(raw);
       await _save('CREATE', 'Imported Production Manager JSON backup (${file.name})');
       if (mounted) AppSnackbar.success(context, 'Imported "${file.name}" successfully!');
     } catch (e) {
@@ -86,103 +184,828 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
     }
   }
 
-  Future<void> _addFabricDialog() async {
-    final nameCtrl = TextEditingController();
-    final partyCtrl = TextEditingController();
-    final tpsCtrl = TextEditingController(text: '100');
-    final rateCtrl = TextEditingController(text: '0');
-    final dateCtrl = TextEditingController(text: AppDateUtils.toIsoDate(DateTime.now()));
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add Fabric Roll / TP'),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AppTextField(label: 'Fabric Name *', controller: nameCtrl),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Supplier / Party', controller: partyCtrl),
-                const SizedBox(height: 10),
-                AppTextField(
-                  label: 'TPs Meters (comma separated) *',
-                  hint: 'e.g. 120, 85.5, 95',
-                  controller: tpsCtrl,
-                ),
-                const SizedBox(height: 10),
-                AppTextField(
-                  label: 'Rate (₹/m)',
-                  controller: rateCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                ),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Purchase Date (YYYY-MM-DD)', controller: dateCtrl),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Save')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    final name = nameCtrl.text.trim();
-    final tps = tpsCtrl.text
-        .split(',')
+  List<double> _parseTps(String text) {
+    return text
+        .split(RegExp(r'[,\n\s]+'))
         .map((e) => double.tryParse(e.trim()) ?? 0)
         .where((v) => v > 0)
         .toList();
-    if (name.isEmpty || tps.isEmpty) {
-      if (mounted) AppSnackbar.warning(context, 'Enter Fabric Name and at least one meter value.');
-      return;
-    }
-    final list = _list('fabrics');
-    final id = DateTime.now().millisecondsSinceEpoch;
-    list.add({
-      'id': id,
-      'name': name,
-      'party': partyCtrl.text.trim(),
-      'tps': tps,
-      'rate': double.tryParse(rateCtrl.text.trim()) ?? 0,
-      'date': dateCtrl.text.trim(),
-      'repl': 0,
-    });
-    _state['fabrics'] = list;
-    await _save('CREATE', 'Added Fabric: $name (${tps.join("+")} m)');
   }
 
-  Future<void> _addPlanDialog() async {
+  // --- FABRIC ADD / EDIT ---
+  Future<void> _openFabricDialog({int? editIndex}) async {
     final fabrics = _list('fabrics');
-    final designCtrl = TextEditingController();
-    final pcsCtrl = TextEditingController(text: '100');
-    final frontCtrl = TextEditingController(text: '1');
-    final backCtrl = TextEditingController(text: '1');
-    final sleeveCtrl = TextEditingController(text: '0.5');
-    final bottomCtrl = TextEditingController(text: '2');
-    final dupCtrl = TextEditingController(text: '2.25');
-    final innerCtrl = TextEditingController(text: '0');
-    dynamic selectedFab = fabrics.isNotEmpty ? fabrics.first['id'] : null;
+    final existing = editIndex != null ? fabrics[editIndex] : null;
+    final nameCtrl = TextEditingController(text: '${existing?['name'] ?? ''}');
+    final partyCtrl = TextEditingController(text: '${existing?['party'] ?? ''}');
+    final existingTps = ((existing?['tps'] as List?) ?? const [])
+        .map((e) => (e as num?)?.toString() ?? '')
+        .where((s) => s.isNotEmpty)
+        .join(', ');
+    final tpsCtrl = TextEditingController(text: existingTps.isEmpty ? '100' : existingTps);
+    final rateCtrl = TextEditingController(text: '${existing?['rate'] ?? 0}');
+    final replCtrl = TextEditingController(text: '${existing?['repl'] ?? 0}');
+    final dateCtrl = TextEditingController(
+      text: '${existing?['date'] ?? AppDateUtils.toIsoDate(DateTime.now())}',
+    );
+    String? errorMsg;
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          title: Text('New Production Plan #${_list('plans').length + 1}'),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (fabrics.isNotEmpty)
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setD) {
+            final tps = _parseTps(tpsCtrl.text);
+            final totalM = _svc.n2(tps.fold<double>(0, (s, v) => s + v));
+            final rate = double.tryParse(rateCtrl.text.trim()) ?? 0;
+            final repl = double.tryParse(replCtrl.text.trim()) ?? 0;
+            final val = _svc.n2((totalM + repl) * rate);
+
+            return AlertDialog(
+              title: Text(existing == null ? 'Add Fabric Roll / TP' : 'Edit Fabric — ${existing['name']}'),
+              content: SizedBox(
+                width: 440,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      AppTextField(label: 'Fabric Name *', controller: nameCtrl),
+                      const SizedBox(height: 10),
+                      AppTextField(label: 'Supplier / Party', controller: partyCtrl),
+                      const SizedBox(height: 10),
+                      AppTextField(
+                        label: 'TPs Meters (comma separated) *',
+                        hint: 'e.g. 120, 85.5, 95',
+                        controller: tpsCtrl,
+                        onChanged: (_) => setD(() => errorMsg = null),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(children: [
+                        Expanded(
+                          child: AppTextField(
+                            label: 'Rate (₹/m)',
+                            controller: rateCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (_) => setD(() {}),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: AppTextField(
+                            label: 'Replacement (m)',
+                            hint: '0',
+                            controller: replCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (_) => setD(() {}),
+                          ),
+                        ),
+                      ]),
+                      const SizedBox(height: 10),
+                      AppTextField(label: 'Purchase Date (YYYY-MM-DD)', controller: dateCtrl),
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.info.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                          border: Border.all(color: AppColors.info.withValues(alpha: 0.3)),
+                        ),
+                        child: Text(
+                          'Preview: ${tps.length} TP(s) • Total ${totalM} m'
+                          '${repl > 0 ? " + $repl m repl" : ""}'
+                          ' • Est. Value ₹${val.toStringAsFixed(0)}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (errorMsg != null) ...[
+                        const SizedBox(height: 8),
+                        Text(errorMsg!, style: const TextStyle(color: AppColors.loss, fontSize: 12)),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+                FilledButton(
+                  onPressed: () {
+                    if (nameCtrl.text.trim().isEmpty) {
+                      setD(() => errorMsg = 'Fabric Name required hai.');
+                      return;
+                    }
+                    if (_parseTps(tpsCtrl.text).isEmpty) {
+                      setD(() => errorMsg = 'Kam se kam ek valid meter value daalein.');
+                      return;
+                    }
+                    Navigator.of(ctx).pop(true);
+                  },
+                  child: Text(existing == null ? 'Save Fabric' : 'Update'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      if (ok != true) return;
+      final name = nameCtrl.text.trim();
+      final tps = _parseTps(tpsCtrl.text);
+      final record = <String, dynamic>{
+        'id': existing?['id'] ?? DateTime.now().millisecondsSinceEpoch,
+        'name': name,
+        'party': partyCtrl.text.trim(),
+        'tps': tps,
+        'rate': double.tryParse(rateCtrl.text.trim()) ?? 0,
+        'date': dateCtrl.text.trim().isEmpty ? AppDateUtils.toIsoDate(DateTime.now()) : dateCtrl.text.trim(),
+        'repl': double.tryParse(replCtrl.text.trim()) ?? 0,
+      };
+      if (editIndex != null) {
+        fabrics[editIndex] = record;
+        _state['fabrics'] = fabrics;
+        await _save('UPDATE', 'Updated Fabric: $name (${tps.join("+")} m)');
+      } else {
+        fabrics.add(record);
+        _state['fabrics'] = fabrics;
+        await _save('CREATE', 'Added Fabric: $name (${tps.join("+")} m)');
+      }
+    } finally {
+      nameCtrl.dispose();
+      partyCtrl.dispose();
+      tpsCtrl.dispose();
+      rateCtrl.dispose();
+      replCtrl.dispose();
+      dateCtrl.dispose();
+    }
+  }
+
+  Future<void> _deleteFabric(int index) async {
+    final fabrics = _list('fabrics');
+    final f = fabrics[index];
+    final ok = await _confirmDelete(
+      'Delete Fabric?',
+      'Remove "${f['name']}" (${_svc.fabricTotalMeters(f)} m)? Existing plans/jobs referencing this ID will show "—".',
+    );
+    if (!ok) return;
+    fabrics.removeAt(index);
+    _state['fabrics'] = fabrics;
+    await _save('DELETE', 'Deleted Fabric: ${f['name']}');
+  }
+
+  // --- PLAN ADD / EDIT (MULTI-DESIGN + DUPATTA / INNER FABRIC + LIVE CHECK) ---
+  Future<void> _openPlanDialog({int? editIndex}) async {
+    final fabrics = _list('fabrics');
+    final plans = _list('plans');
+    final existing = editIndex != null ? plans[editIndex] : null;
+    final planNo = (existing?['no'] as num?)?.toInt() ?? _svc.nextPlanNo(_state);
+
+    dynamic selectedFab = existing?['fab'] ?? (fabrics.isNotEmpty ? fabrics.first['id'] : null);
+    dynamic selectedDfab = existing?['dfab'];
+    dynamic selectedIfab = existing?['ifab'];
+
+    final frontCtrl = TextEditingController(text: '${existing?['f'] ?? 1}');
+    final backCtrl = TextEditingController(text: '${existing?['b'] ?? 1}');
+    final sleeveCtrl = TextEditingController(text: '${existing?['s'] ?? 0.5}');
+    final bottomCtrl = TextEditingController(text: '${existing?['bt'] ?? 2}');
+    final dupCtrl = TextEditingController(text: '${existing?['d'] ?? 2.25}');
+    final innerCtrl = TextEditingController(text: '${existing?['inr'] ?? 0}');
+    final dateCtrl = TextEditingController(
+      text: '${existing?['date'] ?? AppDateUtils.toIsoDate(DateTime.now())}',
+    );
+
+    final existingDesigns = ((existing?['designs'] as List?) ?? const []).whereType<Map>().toList();
+    final designNoCtrls = <TextEditingController>[];
+    final designPcsCtrls = <TextEditingController>[];
+    if (existingDesigns.isEmpty) {
+      designNoCtrls.add(TextEditingController());
+      designPcsCtrls.add(TextEditingController(text: '100'));
+    } else {
+      for (final d in existingDesigns) {
+        designNoCtrls.add(TextEditingController(text: '${d['no'] ?? ''}'));
+        designPcsCtrls.add(TextEditingController(text: '${d['pcs'] ?? 0}'));
+      }
+    }
+    String? errorMsg;
+
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setD) {
+            final perPc = (double.tryParse(frontCtrl.text) ?? 0) +
+                (double.tryParse(backCtrl.text) ?? 0) +
+                (double.tryParse(sleeveCtrl.text) ?? 0) +
+                (double.tryParse(bottomCtrl.text) ?? 0) +
+                (double.tryParse(dupCtrl.text) ?? 0) +
+                (double.tryParse(innerCtrl.text) ?? 0);
+            final totalPcs = designPcsCtrls.fold<double>(
+              0,
+              (s, c) => s + (double.tryParse(c.text.trim()) ?? 0),
+            );
+            final reqM = _svc.n2(totalPcs * perPc);
+            final fabMap = _findFabric(selectedFab);
+            final availM = fabMap != null ? _svc.fabricAvailableMeters(_state, fabMap) : 0.0;
+            final short = fabMap != null && reqM > availM;
+
+            return AlertDialog(
+              title: Text(existing == null ? 'New Production Plan #$planNo' : 'Edit Plan #$planNo'),
+              content: SizedBox(
+                width: 500,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      AppTextField(label: 'Plan Date (YYYY-MM-DD)', controller: dateCtrl),
+                      const SizedBox(height: 10),
+                      if (fabrics.isNotEmpty) ...[
+                        AppDropdownField<dynamic>(
+                          label: 'Main Fabric',
+                          value: selectedFab,
+                          items: fabrics
+                              .map((f) => DropdownMenuItem<dynamic>(
+                                    value: f['id'],
+                                    child: Text('${f['name']} (${_svc.fabricAvailableMeters(_state, f)} m avail)'),
+                                  ))
+                              .toList(),
+                          onChanged: (v) => setD(() => selectedFab = v),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(children: [
+                          Expanded(
+                            child: AppDropdownField<dynamic>(
+                              label: 'Dupatta Fabric (opt)',
+                              value: selectedDfab,
+                              items: [
+                                const DropdownMenuItem<dynamic>(value: null, child: Text('Same / None')),
+                                ...fabrics.map((f) => DropdownMenuItem<dynamic>(
+                                      value: f['id'],
+                                      child: Text('${f['name']}'),
+                                    )),
+                              ],
+                              onChanged: (v) => setD(() => selectedDfab = v),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: AppDropdownField<dynamic>(
+                              label: 'Inner Fabric (opt)',
+                              value: selectedIfab,
+                              items: [
+                                const DropdownMenuItem<dynamic>(value: null, child: Text('Same / None')),
+                                ...fabrics.map((f) => DropdownMenuItem<dynamic>(
+                                      value: f['id'],
+                                      child: Text('${f['name']}'),
+                                    )),
+                              ],
+                              onChanged: (v) => setD(() => selectedIfab = v),
+                            ),
+                          ),
+                        ]),
+                        const SizedBox(height: 12),
+                      ],
+                      const Text('Designs & Planned Pcs', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      ...List.generate(designNoCtrls.length, (i) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                flex: 2,
+                                child: AppTextField(
+                                  label: 'Design #${i + 1} *',
+                                  controller: designNoCtrls[i],
+                                  onChanged: (_) => setD(() => errorMsg = null),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: AppTextField(
+                                  label: 'Pcs *',
+                                  controller: designPcsCtrls[i],
+                                  keyboardType: TextInputType.number,
+                                  onChanged: (_) => setD(() {}),
+                                ),
+                              ),
+                              if (designNoCtrls.length > 1)
+                                IconButton(
+                                  tooltip: 'Remove design',
+                                  icon: const Icon(Icons.close, size: 18, color: AppColors.loss),
+                                  onPressed: () {
+                                    setD(() {
+                                      designNoCtrls.removeAt(i).dispose();
+                                      designPcsCtrls.removeAt(i).dispose();
+                                    });
+                                  },
+                                ),
+                            ],
+                          ),
+                        );
+                      }),
+                      TextButton.icon(
+                        onPressed: () => setD(() {
+                          designNoCtrls.add(TextEditingController());
+                          designPcsCtrls.add(TextEditingController(text: '50'));
+                        }),
+                        icon: const Icon(Icons.add, size: 16),
+                        label: const Text('Add Another Design'),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('Meters / Piece Consumption', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      Row(children: [
+                        Expanded(
+                          child: AppTextField(
+                            label: 'Front m',
+                            controller: frontCtrl,
+                            onChanged: (_) => setD(() {}),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: AppTextField(
+                            label: 'Back m',
+                            controller: backCtrl,
+                            onChanged: (_) => setD(() {}),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: AppTextField(
+                            label: 'Sleeve m',
+                            controller: sleeveCtrl,
+                            onChanged: (_) => setD(() {}),
+                          ),
+                        ),
+                      ]),
+                      const SizedBox(height: 8),
+                      Row(children: [
+                        Expanded(
+                          child: AppTextField(
+                            label: 'Bottom m',
+                            controller: bottomCtrl,
+                            onChanged: (_) => setD(() {}),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: AppTextField(
+                            label: 'Dupatta m',
+                            controller: dupCtrl,
+                            onChanged: (_) => setD(() {}),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: AppTextField(
+                            label: 'Inner m',
+                            controller: innerCtrl,
+                            onChanged: (_) => setD(() {}),
+                          ),
+                        ),
+                      ]),
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: (short ? AppColors.warning : AppColors.profit).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                          border: Border.all(
+                            color: (short ? AppColors.warning : AppColors.profit).withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Text(
+                          'Total: ${totalPcs.toStringAsFixed(0)} pcs × ${_svc.n2(perPc)} m/pc = $reqM m needed'
+                          '${fabMap != null ? "  •  Available: $availM m${short ? " (SHORT by ${_svc.n2(reqM - availM)} m!)" : " (OK)"}" : ""}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (errorMsg != null) ...[
+                        const SizedBox(height: 8),
+                        Text(errorMsg!, style: const TextStyle(color: AppColors.loss, fontSize: 12)),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+                FilledButton(
+                  onPressed: () {
+                    final hasValid = List.generate(designNoCtrls.length, (i) {
+                      return designNoCtrls[i].text.trim().isNotEmpty &&
+                          (double.tryParse(designPcsCtrls[i].text.trim()) ?? 0) > 0;
+                    }).any((v) => v);
+                    if (!hasValid) {
+                      setD(() => errorMsg = 'Kam se kam ek Design No. aur valid Pcs daalein.');
+                      return;
+                    }
+                    Navigator.of(ctx).pop(true);
+                  },
+                  child: Text(existing == null ? 'Create Plan' : 'Update Plan'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      if (ok != true) return;
+      final designs = <Map<String, dynamic>>[];
+      for (var i = 0; i < designNoCtrls.length; i++) {
+        final dno = designNoCtrls[i].text.trim();
+        final pcs = double.tryParse(designPcsCtrls[i].text.trim()) ?? 0;
+        if (dno.isNotEmpty && pcs > 0) designs.add({'no': dno, 'pcs': pcs});
+      }
+      final record = <String, dynamic>{
+        'no': planNo,
+        'date': dateCtrl.text.trim().isEmpty ? AppDateUtils.toIsoDate(DateTime.now()) : dateCtrl.text.trim(),
+        'fab': selectedFab,
+        'dfab': selectedDfab,
+        'ifab': selectedIfab,
+        'f': double.tryParse(frontCtrl.text) ?? 0,
+        'b': double.tryParse(backCtrl.text) ?? 0,
+        's': double.tryParse(sleeveCtrl.text) ?? 0,
+        'bt': double.tryParse(bottomCtrl.text) ?? 0,
+        'd': double.tryParse(dupCtrl.text) ?? 0,
+        'inr': double.tryParse(innerCtrl.text) ?? 0,
+        'designs': designs,
+      };
+      if (editIndex != null) {
+        plans[editIndex] = record;
+        _state['plans'] = plans;
+        await _save('UPDATE', 'Updated Production Plan #$planNo (${designs.length} designs)');
+      } else {
+        plans.add(record);
+        _state['plans'] = plans;
+        await _save('CREATE', 'Created Production Plan #$planNo (${designs.length} designs)');
+      }
+    } finally {
+      frontCtrl.dispose();
+      backCtrl.dispose();
+      sleeveCtrl.dispose();
+      bottomCtrl.dispose();
+      dupCtrl.dispose();
+      innerCtrl.dispose();
+      dateCtrl.dispose();
+      for (final c in designNoCtrls) {
+        c.dispose();
+      }
+      for (final c in designPcsCtrls) {
+        c.dispose();
+      }
+    }
+  }
+
+  Future<void> _deletePlan(int index) async {
+    final plans = _list('plans');
+    final p = plans[index];
+    final ok = await _confirmDelete(
+      'Delete Plan #${p['no']}?',
+      'Remove this plan? Linked job challans will remain untouched.',
+    );
+    if (!ok) return;
+    plans.removeAt(index);
+    _state['plans'] = plans;
+    await _save('DELETE', 'Deleted Production Plan #${p['no']}');
+  }
+
+  // --- JOB WORK ADD / EDIT ---
+  Future<void> _openJobWorkDialog({int? editIndex, int? presetPlanNo}) async {
+    final jobs = _list('jobs');
+    final plans = _list('plans');
+    final existing = editIndex != null ? jobs[editIndex] : null;
+    int selectedPlan = (existing?['plan'] as num?)?.toInt() ?? presetPlanNo ?? 0;
+    String selectedStage = '${existing?['stage'] ?? 'Embroidery'}';
+    if (!_stages.contains(selectedStage)) selectedStage = 'Job Work';
+    String selectedPart = '${existing?['part'] ?? 'Front'}';
+    if (!_parts.contains(selectedPart)) selectedPart = 'Other';
+
+    final partyCtrl = TextEditingController(text: '${existing?['party'] ?? ''}');
+    final pcsCtrl = TextEditingController(text: '${existing?['pcs'] ?? 50}');
+    final metersCtrl = TextEditingController(text: '${existing?['m'] ?? 0}');
+    final dateCtrl = TextEditingController(
+      text: '${existing?['date'] ?? AppDateUtils.toIsoDate(DateTime.now())}',
+    );
+    final noteCtrl = TextEditingController(text: '${existing?['note'] ?? ''}');
+    String? errorMsg;
+
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setD) => AlertDialog(
+            title: Text(existing == null ? 'Give Job Work Challan' : 'Edit Challan #${existing['ch']}'),
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (plans.isNotEmpty) ...[
+                      AppDropdownField<int>(
+                        label: 'Linked Plan (Optional)',
+                        value: plans.any((p) => (p['no'] as num?)?.toInt() == selectedPlan) ? selectedPlan : 0,
+                        items: [
+                          const DropdownMenuItem<int>(value: 0, child: Text('None / Direct Job Work')),
+                          ...plans.map((p) {
+                            final no = (p['no'] as num?)?.toInt() ?? 0;
+                            return DropdownMenuItem<int>(
+                              value: no,
+                              child: Text('Plan #$no — ${_fabricName(p['fab'])} (${_svc.planTotalPcs(p).toStringAsFixed(0)} pcs)'),
+                            );
+                          }),
+                        ],
+                        onChanged: (v) => setD(() => selectedPlan = v ?? 0),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    Row(children: [
+                      Expanded(
+                        child: AppDropdownField<String>(
+                          label: 'Process / Stage',
+                          value: selectedStage,
+                          items: _stages.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                          onChanged: (v) => setD(() => selectedStage = v ?? 'Embroidery'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: AppDropdownField<String>(
+                          label: 'Part / Component',
+                          value: selectedPart,
+                          items: _parts.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                          onChanged: (v) => setD(() => selectedPart = v ?? 'Front'),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 10),
+                    AppTextField(
+                      label: 'Party Name *',
+                      controller: partyCtrl,
+                      onChanged: (_) => setD(() => errorMsg = null),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      Expanded(
+                        child: AppTextField(
+                          label: 'Sent Pcs *',
+                          controller: pcsCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setD(() => errorMsg = null),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: AppTextField(
+                          label: 'Meters Sent',
+                          controller: metersCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 10),
+                    AppTextField(label: 'Given Date (YYYY-MM-DD)', controller: dateCtrl),
+                    const SizedBox(height: 10),
+                    AppTextField(label: 'Note / Remark', controller: noteCtrl),
+                    if (errorMsg != null) ...[
+                      const SizedBox(height: 8),
+                      Text(errorMsg!, style: const TextStyle(color: AppColors.loss, fontSize: 12)),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () {
+                  if (partyCtrl.text.trim().isEmpty) {
+                    setD(() => errorMsg = 'Party Name required hai.');
+                    return;
+                  }
+                  if ((double.tryParse(pcsCtrl.text.trim()) ?? 0) <= 0) {
+                    setD(() => errorMsg = 'Sent Pcs 0 se zyada hona chahiye.');
+                    return;
+                  }
+                  Navigator.of(ctx).pop(true);
+                },
+                child: Text(existing == null ? 'Save Challan' : 'Update'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (ok != true) return;
+      final pcs = double.tryParse(pcsCtrl.text.trim()) ?? 0;
+      final party = partyCtrl.text.trim();
+      final challanNo = (existing?['ch'] as num?)?.toInt() ??
+          ((_state['nextChallanNo'] as num?)?.toInt() ?? (jobs.length + 1));
+
+      final record = <String, dynamic>{
+        ...(existing ?? <String, dynamic>{}),
+        'id': existing?['id'] ?? DateTime.now().millisecondsSinceEpoch,
+        'ch': challanNo,
+        'plan': selectedPlan,
+        'stage': selectedStage,
+        'part': selectedPart,
+        'party': party,
+        'date': dateCtrl.text.trim().isEmpty ? AppDateUtils.toIsoDate(DateTime.now()) : dateCtrl.text.trim(),
+        'pcs': pcs,
+        'm': double.tryParse(metersCtrl.text.trim()) ?? 0,
+        'note': noteCtrl.text.trim(),
+        'rec': existing?['rec'] ?? <dynamic>[],
+        'closed': existing?['closed'] ?? false,
+      };
+      if (editIndex != null) {
+        jobs[editIndex] = record;
+        _state['jobs'] = jobs;
+        await _save('UPDATE', 'Updated Job Challan #$challanNo ($party — $pcs pcs)');
+      } else {
+        jobs.add(record);
+        _state['jobs'] = jobs;
+        _state['nextChallanNo'] = challanNo + 1;
+        await _save('CREATE', 'Created Job Challan #$challanNo for $party ($pcs pcs)');
+      }
+    } finally {
+      partyCtrl.dispose();
+      pcsCtrl.dispose();
+      metersCtrl.dispose();
+      dateCtrl.dispose();
+      noteCtrl.dispose();
+    }
+  }
+
+  Future<void> _receiveJobPcsDialog(int jobIndex) async {
+    final jobs = _list('jobs');
+    final j = Map<String, dynamic>.from(jobs[jobIndex]);
+    final recs = List<dynamic>.from((j['rec'] as List?) ?? const []);
+    final pending = _svc.jobPendingPcs(j);
+    final pcsCtrl = TextEditingController(text: pending > 0 ? pending.toStringAsFixed(0) : '0');
+    final fabRetCtrl = TextEditingController(text: '${j['fr'] ?? 0}');
+    final dateCtrl = TextEditingController(text: AppDateUtils.toIsoDate(DateTime.now()));
+    bool autoClose = true;
+
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setD) {
+            final enterPcs = double.tryParse(pcsCtrl.text.trim()) ?? 0;
+            final isOver = enterPcs > pending && pending > 0;
+            return AlertDialog(
+              title: Text('Receive — Challan #${j['ch']} (${j['party']})'),
+              content: SizedBox(
+                width: 420,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Sent: ${j['pcs']} pcs  •  Received: ${_svc.jobReceivedPcs(j).toStringAsFixed(0)}  •  Pending: ${pending.toStringAsFixed(0)}',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(children: [
+                        Expanded(
+                          child: AppTextField(
+                            label: 'Pcs Received Now',
+                            controller: pcsCtrl,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => setD(() {}),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: AppTextField(
+                            label: 'Receive Date',
+                            controller: dateCtrl,
+                          ),
+                        ),
+                      ]),
+                      if (isOver) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Warning: Entered qty pending (${pending.toStringAsFixed(0)}) se zyada hai.',
+                          style: const TextStyle(color: AppColors.warning, fontSize: 12),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      AppTextField(
+                        label: 'Fabric Return (total m returned)',
+                        hint: '0',
+                        controller: fabRetCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      ),
+                      const SizedBox(height: 6),
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Auto-close challan when pending reaches 0', style: TextStyle(fontSize: 12)),
+                        value: autoClose,
+                        onChanged: (v) => setD(() => autoClose = v ?? true),
+                      ),
+                      if (recs.isNotEmpty) ...[
+                        const Divider(),
+                        const Text('Receive History', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                        const SizedBox(height: 6),
+                        ...recs.reversed.take(6).map((r) {
+                          if (r is! Map) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Text(
+                              '• ${r['date'] ?? '—'} : ${r['pcs']} pcs',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          );
+                        }),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+                FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Save Receive')),
+              ],
+            );
+          },
+        ),
+      );
+      if (ok != true) return;
+      final recPcs = double.tryParse(pcsCtrl.text.trim()) ?? 0;
+      final fr = double.tryParse(fabRetCtrl.text.trim()) ?? 0;
+      if (recPcs > 0) {
+        recs.add({
+          'date': dateCtrl.text.trim().isEmpty ? AppDateUtils.toIsoDate(DateTime.now()) : dateCtrl.text.trim(),
+          'pcs': recPcs,
+        });
+      }
+      j['rec'] = recs;
+      j['fr'] = fr;
+      if (autoClose && _svc.jobPendingPcs(j) <= 0) {
+        j['closed'] = true;
+      }
+      jobs[jobIndex] = j;
+      _state['jobs'] = jobs;
+      await _save('UPDATE', 'Received $recPcs pcs (fab return $fr m) on Challan #${j['ch']}');
+    } finally {
+      pcsCtrl.dispose();
+      fabRetCtrl.dispose();
+      dateCtrl.dispose();
+    }
+  }
+
+  Future<void> _deleteJob(int index) async {
+    final jobs = _list('jobs');
+    final j = jobs[index];
+    final ok = await _confirmDelete(
+      'Delete Challan #${j['ch']}?',
+      'Remove job work challan for "${j['party']}" (${j['pcs']} pcs)?',
+    );
+    if (!ok) return;
+    jobs.removeAt(index);
+    _state['jobs'] = jobs;
+    await _save('DELETE', 'Deleted Job Challan #${j['ch']} (${j['party']})');
+  }
+
+  // --- DAMAGE / RETURN ADD / EDIT ---
+  Future<void> _openDamageDialog({int? editIndex}) async {
+    final fabrics = _list('fabrics');
+    if (fabrics.isEmpty) {
+      AppSnackbar.warning(context, 'Pehle Fabric tab mein fabric add karein.');
+      return;
+    }
+    final damages = _list('damages');
+    final existing = editIndex != null ? damages[editIndex] : null;
+    dynamic selectedFab = existing?['fab'] ?? fabrics.first['id'];
+    String status = '${existing?['status'] ?? 'Pending'}';
+    final partyCtrl = TextEditingController(text: '${existing?['party'] ?? ''}');
+    final metersCtrl = TextEditingController(text: '${existing?['m'] ?? 1}');
+    final reasonCtrl = TextEditingController(text: '${existing?['reason'] ?? ''}');
+    final dateCtrl = TextEditingController(
+      text: '${existing?['date'] ?? AppDateUtils.toIsoDate(DateTime.now())}',
+    );
+    String? errorMsg;
+
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setD) => AlertDialog(
+            title: Text(existing == null ? 'Add Damaged / Return Fabric' : 'Edit Damage Entry'),
+            content: SizedBox(
+              width: 420,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     AppDropdownField<dynamic>(
                       label: 'Fabric',
-                      value: selectedFab,
+                      value: fabrics.any((f) => f['id'] == selectedFab) ? selectedFab : fabrics.first['id'],
                       items: fabrics
                           .map((f) => DropdownMenuItem<dynamic>(
                                 value: f['id'],
@@ -191,258 +1014,196 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                           .toList(),
                       onChanged: (v) => setD(() => selectedFab = v),
                     ),
-                  const SizedBox(height: 10),
-                  AppTextField(label: 'Design No. *', controller: designCtrl),
-                  const SizedBox(height: 10),
-                  AppTextField(
-                    label: 'Pcs *',
-                    controller: pcsCtrl,
-                    keyboardType: TextInputType.number,
-                  ),
-                  const SizedBox(height: 10),
-                  Row(children: [
-                    Expanded(child: AppTextField(label: 'Front m', controller: frontCtrl)),
-                    const SizedBox(width: 8),
-                    Expanded(child: AppTextField(label: 'Back m', controller: backCtrl)),
-                    const SizedBox(width: 8),
-                    Expanded(child: AppTextField(label: 'Sleeve m', controller: sleeveCtrl)),
-                  ]),
-                  const SizedBox(height: 10),
-                  Row(children: [
-                    Expanded(child: AppTextField(label: 'Bottom m', controller: bottomCtrl)),
-                    const SizedBox(width: 8),
-                    Expanded(child: AppTextField(label: 'Dupatta m', controller: dupCtrl)),
-                    const SizedBox(width: 8),
-                    Expanded(child: AppTextField(label: 'Inner m', controller: innerCtrl)),
-                  ]),
-                ],
+                    const SizedBox(height: 10),
+                    AppTextField(label: 'Party Name', controller: partyCtrl),
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      Expanded(
+                        child: AppTextField(
+                          label: 'Damaged Meters *',
+                          controller: metersCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          onChanged: (_) => setD(() => errorMsg = null),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: AppDropdownField<String>(
+                          label: 'Status',
+                          value: status,
+                          items: const [
+                            DropdownMenuItem(value: 'Pending', child: Text('Pending')),
+                            DropdownMenuItem(value: 'Settled', child: Text('Settled')),
+                          ],
+                          onChanged: (v) => setD(() => status = v ?? 'Pending'),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 10),
+                    AppTextField(label: 'Date (YYYY-MM-DD)', controller: dateCtrl),
+                    const SizedBox(height: 10),
+                    AppTextField(label: 'Reason / Note', controller: reasonCtrl),
+                    if (errorMsg != null) ...[
+                      const SizedBox(height: 8),
+                      Text(errorMsg!, style: const TextStyle(color: AppColors.loss, fontSize: 12)),
+                    ],
+                  ],
+                ),
               ),
             ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () {
+                  if ((double.tryParse(metersCtrl.text.trim()) ?? 0) <= 0) {
+                    setD(() => errorMsg = 'Damaged meters 0 se zyada hona chahiye.');
+                    return;
+                  }
+                  Navigator.of(ctx).pop(true);
+                },
+                child: Text(existing == null ? 'Save' : 'Update'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Create Plan')),
-          ],
         ),
-      ),
-    );
-    if (ok != true) return;
-    final dno = designCtrl.text.trim();
-    final pcs = double.tryParse(pcsCtrl.text.trim()) ?? 0;
-    if (dno.isEmpty || pcs <= 0) {
-      if (mounted) AppSnackbar.warning(context, 'Enter Design No. and Pcs.');
-      return;
+      );
+      if (ok != true) return;
+      final m = double.tryParse(metersCtrl.text.trim()) ?? 0;
+      final record = <String, dynamic>{
+        'id': existing?['id'] ?? DateTime.now().millisecondsSinceEpoch,
+        'fab': selectedFab,
+        'party': partyCtrl.text.trim(),
+        'm': m,
+        'reason': reasonCtrl.text.trim(),
+        'status': status,
+        'date': dateCtrl.text.trim().isEmpty ? AppDateUtils.toIsoDate(DateTime.now()) : dateCtrl.text.trim(),
+      };
+      if (editIndex != null) {
+        damages[editIndex] = record;
+        _state['damages'] = damages;
+        await _save('UPDATE', 'Updated Damaged Fabric: $m m ($status)');
+      } else {
+        damages.add(record);
+        _state['damages'] = damages;
+        await _save('CREATE', 'Logged Damaged Fabric: $m m (${partyCtrl.text.trim()})');
+      }
+    } finally {
+      partyCtrl.dispose();
+      metersCtrl.dispose();
+      reasonCtrl.dispose();
+      dateCtrl.dispose();
     }
-    final plans = _list('plans');
-    final nextNo = plans.length + 1;
-    plans.add({
-      'no': nextNo,
-      'date': AppDateUtils.toIsoDate(DateTime.now()),
-      'fab': selectedFab,
-      'f': double.tryParse(frontCtrl.text) ?? 0,
-      'b': double.tryParse(backCtrl.text) ?? 0,
-      's': double.tryParse(sleeveCtrl.text) ?? 0,
-      'bt': double.tryParse(bottomCtrl.text) ?? 0,
-      'd': double.tryParse(dupCtrl.text) ?? 0,
-      'inr': double.tryParse(innerCtrl.text) ?? 0,
-      'designs': [
-        {'no': dno, 'pcs': pcs}
-      ],
-    });
-    _state['plans'] = plans;
-    await _save('CREATE', 'Created Production Plan #$nextNo ($dno — $pcs pcs)');
   }
 
-  Future<void> _addJobWorkDialog({int? planNo}) async {
-    final stageCtrl = TextEditingController(text: 'Embroidery');
-    final partCtrl = TextEditingController(text: 'Front');
-    final partyCtrl = TextEditingController();
-    final pcsCtrl = TextEditingController(text: '50');
-    final metersCtrl = TextEditingController(text: '0');
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Give Job Work ${planNo != null ? "(Plan #$planNo)" : ""}'),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AppTextField(label: 'Process (Cutting / Embroidery / Silai / Press)', controller: stageCtrl),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Part / SKU *', controller: partCtrl),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Party Name *', controller: partyCtrl),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Sent Pcs *', controller: pcsCtrl, keyboardType: TextInputType.number),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Meters Sent', controller: metersCtrl),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Save Challan')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    final pcs = double.tryParse(pcsCtrl.text.trim()) ?? 0;
-    final party = partyCtrl.text.trim();
-    if (pcs <= 0 || party.isEmpty) return;
-
-    final jobs = _list('jobs');
-    final challanNo = (_state['nextChallanNo'] as num?)?.toInt() ?? (jobs.length + 1);
-    jobs.add({
-      'id': DateTime.now().millisecondsSinceEpoch,
-      'ch': challanNo,
-      'plan': planNo ?? 0,
-      'stage': stageCtrl.text.trim().isEmpty ? 'Job Work' : stageCtrl.text.trim(),
-      'part': partCtrl.text.trim(),
-      'party': party,
-      'date': AppDateUtils.toIsoDate(DateTime.now()),
-      'pcs': pcs,
-      'm': double.tryParse(metersCtrl.text.trim()) ?? 0,
-      'rec': <dynamic>[],
-      'closed': false,
-    });
-    _state['jobs'] = jobs;
-    _state['nextChallanNo'] = challanNo + 1;
-    await _save('CREATE', 'Created Job Challan #$challanNo for $party ($pcs pcs)');
-  }
-
-  Future<void> _receiveJobPcsDialog(int jobIndex) async {
-    final jobs = _list('jobs');
-    final j = jobs[jobIndex];
-    final pending = _svc.jobPendingPcs(j);
-    final pcsCtrl = TextEditingController(text: pending > 0 ? pending.toStringAsFixed(0) : '0');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Receive — Challan #${j['ch']}'),
-        content: SizedBox(
-          width: 340,
-          child: AppTextField(
-            label: 'Pcs Received (Pending: ${pending.toStringAsFixed(0)})',
-            controller: pcsCtrl,
-            keyboardType: TextInputType.number,
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Save')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    final recPcs = double.tryParse(pcsCtrl.text.trim()) ?? 0;
-    if (recPcs <= 0) return;
-    final recs = List<dynamic>.from((j['rec'] as List?) ?? const []);
-    recs.add({'date': AppDateUtils.toIsoDate(DateTime.now()), 'pcs': recPcs});
-    j['rec'] = recs;
-    jobs[jobIndex] = j;
-    _state['jobs'] = jobs;
-    await _save('UPDATE', 'Received $recPcs pcs on Job Challan #${j['ch']}');
-  }
-
-  Future<void> _addDamageDialog() async {
-    final fabrics = _list('fabrics');
-    if (fabrics.isEmpty) {
-      AppSnackbar.warning(context, 'Pehle Fabric tab mein fabric add karein.');
-      return;
-    }
-    dynamic selectedFab = fabrics.first['id'];
-    final partyCtrl = TextEditingController();
-    final metersCtrl = TextEditingController(text: '1');
-    final reasonCtrl = TextEditingController();
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          title: const Text('Add Damaged / Return Fabric'),
-          content: SizedBox(
-            width: 400,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AppDropdownField<dynamic>(
-                  label: 'Fabric',
-                  value: selectedFab,
-                  items: fabrics
-                      .map((f) => DropdownMenuItem<dynamic>(
-                            value: f['id'],
-                            child: Text('${f['name']}'),
-                          ))
-                      .toList(),
-                  onChanged: (v) => setD(() => selectedFab = v),
-                ),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Party Name', controller: partyCtrl),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Damaged Meters *', controller: metersCtrl),
-                const SizedBox(height: 10),
-                AppTextField(label: 'Reason / Note', controller: reasonCtrl),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Save')),
-          ],
-        ),
-      ),
-    );
-    if (ok != true) return;
-    final m = double.tryParse(metersCtrl.text.trim()) ?? 0;
-    if (m <= 0) return;
+  Future<void> _deleteDamage(int index) async {
     final damages = _list('damages');
-    damages.add({
-      'id': DateTime.now().millisecondsSinceEpoch,
-      'fab': selectedFab,
-      'party': partyCtrl.text.trim(),
-      'm': m,
-      'reason': reasonCtrl.text.trim(),
-      'date': AppDateUtils.toIsoDate(DateTime.now()),
-    });
+    final d = damages[index];
+    final ok = await _confirmDelete(
+      'Delete Damage Entry?',
+      'Remove ${d['m']} m damage record for ${_fabricName(d['fab'])}?',
+    );
+    if (!ok) return;
+    damages.removeAt(index);
     _state['damages'] = damages;
-    await _save('CREATE', 'Logged Damaged Fabric: $m m (${partyCtrl.text.trim()})');
+    await _save('DELETE', 'Deleted Damage entry: ${d['m']} m');
   }
 
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final fabrics = _list('fabrics');
     final plans = _list('plans');
     final jobs = _list('jobs');
     final damages = _list('damages');
-    final totalFabM = fabrics.fold<double>(0, (s, f) => s + _svc.fabricTotalMeters(f));
-    final availFabM = fabrics.fold<double>(0, (s, f) => s + _svc.fabricAvailableMeters(_state, f));
-    final totalDamM = damages.fold<double>(0, (s, d) => s + ((d['m'] as num?)?.toDouble() ?? 0));
-    final pendingJobs = jobs.where((j) => j['closed'] != true && _svc.jobPendingPcs(j) > 0).toList();
-    final pendingPcs = pendingJobs.fold<double>(0, (s, j) => s + _svc.jobPendingPcs(j));
+
+    final totalFabM = _svc.n2(fabrics.fold<double>(0, (s, f) => s + _svc.fabricTotalMeters(f)));
+    final usedFabM = _svc.n2(fabrics.fold<double>(0, (s, f) => s + _svc.fabricUsedMeters(_state, f['id'])));
+    final availFabM = _svc.n2(fabrics.fold<double>(0, (s, f) => s + _svc.fabricAvailableMeters(_state, f)));
+    final availValue = _svc.n2(fabrics.fold<double>(0, (s, f) => s + _svc.fabricAvailableValue(_state, f)));
+    final totalDamM = _svc.n2(damages.fold<double>(0, (s, d) => s + ((d['m'] as num?)?.toDouble() ?? 0)));
+    final totalPlannedM = _svc.n2(plans.fold<double>(0, (s, p) => s + _svc.planTotalMeters(p)));
+
+    final openJobEntries = jobs.asMap().entries.where((e) => e.value['closed'] != true && _svc.jobPendingPcs(e.value) > 0).toList();
+    final pendingPcs = openJobEntries.fold<double>(0, (s, e) => s + _svc.jobPendingPcs(e.value));
+    final stagePending = _svc.pendingByStage(_state);
+
+    // Filtered views
+    final fabFiltered = fabrics.asMap().entries.where((e) {
+      if (_fabSearch.trim().isEmpty) return true;
+      final q = _fabSearch.toLowerCase();
+      return '${e.value['name']} ${e.value['party']}'.toLowerCase().contains(q);
+    }).toList();
+
+    final planFiltered = plans.asMap().entries.where((e) {
+      if (_planSearch.trim().isEmpty) return true;
+      final q = _planSearch.toLowerCase();
+      final p = e.value;
+      final dTxt = ((p['designs'] as List?) ?? const []).whereType<Map>().map((d) => '${d['no']}').join(' ');
+      return '#${p['no']} ${_fabricName(p['fab'])} $dTxt'.toLowerCase().contains(q);
+    }).toList();
+
+    final jobFiltered = jobs.asMap().entries.where((e) {
+      final j = e.value;
+      final closed = j['closed'] == true;
+      if (_jobStatusFilter == 'Open' && closed) return false;
+      if (_jobStatusFilter == 'Closed' && !closed) return false;
+      if (_jobStageFilter != 'All' && '${j['stage']}' != _jobStageFilter) return false;
+      if (_jobSearch.trim().isNotEmpty) {
+        final q = _jobSearch.toLowerCase();
+        if (!'#${j['ch']} ${j['party']} ${j['stage']} ${j['part']} ${j['plan']}'.toLowerCase().contains(q)) {
+          return false;
+        }
+      }
+      return true;
+    }).toList();
+
+    final damFiltered = damages.asMap().entries.where((e) {
+      final d = e.value;
+      final st = '${d['status'] ?? 'Pending'}';
+      if (_damStatusFilter != 'All' && st != _damStatusFilter) return false;
+      if (_damFabFilter != null && d['fab'] != _damFabFilter) return false;
+      if (_damSearch.trim().isNotEmpty) {
+        final q = _damSearch.toLowerCase();
+        if (!'${_fabricName(d['fab'])} ${d['party']} ${d['reason']}'.toLowerCase().contains(q)) return false;
+      }
+      return true;
+    }).toList();
 
     return DefaultTabController(
       length: 5,
       child: Column(
         children: [
-          Material(
-            color: Theme.of(context).colorScheme.primary,
-            child: const TabBar(
+          Container(
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Theme.of(context).colorScheme.surface
+                  : Theme.of(context).colorScheme.primary,
+              border: Border(
+                bottom: BorderSide(
+                  color: isDark
+                      ? Theme.of(context).colorScheme.outlineVariant
+                      : Colors.transparent,
+                ),
+              ),
+            ),
+            child: TabBar(
               isScrollable: true,
-              labelColor: Colors.white,
-              unselectedLabelColor: Color(0xFFCBD5E1),
-              indicatorColor: Colors.white,
+              tabAlignment: TabAlignment.start,
+              labelColor: isDark ? Theme.of(context).colorScheme.primary : Colors.white,
+              unselectedLabelColor: isDark
+                  ? Theme.of(context).colorScheme.onSurfaceVariant
+                  : const Color(0xFFCBD5E1),
+              indicatorColor: isDark ? Theme.of(context).colorScheme.primary : Colors.white,
+              indicatorWeight: 3,
               tabs: [
-                Tab(icon: Icon(Icons.dashboard_outlined), text: 'Home'),
-                Tab(icon: Icon(Icons.layers_outlined), text: 'Fabric'),
-                Tab(icon: Icon(Icons.design_services_outlined), text: 'Planning'),
-                Tab(icon: Icon(Icons.work_outline), text: 'Job Work'),
-                Tab(icon: Icon(Icons.assignment_return_outlined), text: 'Return / Damage'),
+                const Tab(icon: Icon(Icons.dashboard_outlined, size: 18), text: 'Home'),
+                Tab(icon: const Icon(Icons.layers_outlined, size: 18), text: 'Fabric (${fabrics.length})'),
+                Tab(icon: const Icon(Icons.design_services_outlined, size: 18), text: 'Planning (${plans.length})'),
+                Tab(icon: const Icon(Icons.work_outline, size: 18), text: 'Job Work (${openJobEntries.length})'),
+                Tab(icon: const Icon(Icons.assignment_return_outlined, size: 18), text: 'Return / Damage (${damages.length})'),
               ],
             ),
           ),
@@ -455,61 +1216,164 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                   subtitle: 'Fabric • Planning • Job Work • Returns — synced automatically with Google Drive',
                   actions: [
                     AppSecondaryButton(
-                      label: 'Import HTML JSON',
+                      label: 'Export JSON',
+                      icon: Icons.download_outlined,
+                      onPressed: _exportJsonBackup,
+                    ),
+                    AppSecondaryButton(
+                      label: 'Import JSON',
                       icon: Icons.upload_file_outlined,
                       onPressed: _importHtmlJsonBackup,
                     ),
                   ],
                   children: [
                     ResponsiveGrid(
-                      minItemWidth: 190,
+                      minItemWidth: 200,
                       maxColumns: 4,
                       children: [
                         SummaryCard(
                           title: 'Total Fabric',
-                          value: '${_svc.n2(totalFabM)} m',
-                          subtitle: '${fabrics.length} rolls / entries',
+                          value: '$totalFabM m',
+                          subtitle: '${fabrics.length} rolls • Used: $usedFabM m',
                           accentColor: AppColors.info,
                           icon: Icons.layers_outlined,
                         ),
                         SummaryCard(
                           title: 'Available Fabric',
-                          value: '${_svc.n2(availFabM)} m',
-                          subtitle: 'Damaged: ${_svc.n2(totalDamM)} m',
-                          accentColor: AppColors.profit,
+                          value: '$availFabM m',
+                          subtitle: 'Value: ₹${availValue.toStringAsFixed(0)} • Dam: $totalDamM m',
+                          accentColor: availFabM > 0 ? AppColors.profit : AppColors.loss,
                           icon: Icons.check_circle_outline,
                         ),
                         SummaryCard(
                           title: 'Active Plans',
                           value: '${plans.length}',
-                          subtitle: 'Total Challans: ${jobs.length}',
+                          subtitle: 'Planned: $totalPlannedM m • ${jobs.length} challans',
                           accentColor: AppColors.warning,
                           icon: Icons.design_services_outlined,
                         ),
                         SummaryCard(
                           title: 'Pending at Parties',
                           value: '${pendingPcs.toStringAsFixed(0)} pcs',
-                          subtitle: '${pendingJobs.length} open challans',
-                          accentColor: pendingJobs.isNotEmpty ? AppColors.loss : AppColors.profit,
+                          subtitle: '${openJobEntries.length} open challans',
+                          accentColor: openJobEntries.isNotEmpty ? AppColors.loss : AppColors.profit,
                           icon: Icons.pending_actions_outlined,
                         ),
                       ],
                     ),
+                    const SizedBox(height: AppSpacing.md),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        AppPrimaryButton(
+                          label: '+ Add Fabric',
+                          icon: Icons.layers_outlined,
+                          onPressed: () => _openFabricDialog(),
+                        ),
+                        AppSecondaryButton(
+                          label: '+ New Plan',
+                          icon: Icons.design_services_outlined,
+                          onPressed: () => _openPlanDialog(),
+                        ),
+                        AppSecondaryButton(
+                          label: '+ New Challan',
+                          icon: Icons.work_outline,
+                          onPressed: () => _openJobWorkDialog(),
+                        ),
+                        AppSecondaryButton(
+                          label: '+ Log Damage',
+                          icon: Icons.assignment_return_outlined,
+                          onPressed: () => _openDamageDialog(),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: AppSpacing.lg),
-                    AppSectionCard(
-                      title: 'What To Do Next',
-                      icon: Icons.bolt_outlined,
-                      child: pendingJobs.isEmpty
-                          ? const Text('All clear! No pending job work challans right now.')
-                          : Column(
-                              children: pendingJobs.take(6).map((j) {
-                                final d = _svc.daysSince(j['date'] as String?);
-                                return AppStatRow(
-                                  label: 'Challan #${j['ch']} • ${j['party']} (${j['stage']})',
-                                  value: '${_svc.jobPendingPcs(j).toStringAsFixed(0)} pcs pending (${d}d)',
-                                );
-                              }).toList(),
-                            ),
+                    ResponsiveGrid(
+                      minItemWidth: 320,
+                      maxColumns: 2,
+                      children: [
+                        AppSectionCard(
+                          title: 'Stage-wise Pending Workload',
+                          icon: Icons.analytics_outlined,
+                          child: stagePending.isEmpty
+                              ? const Text('All stages clear! Zero pending job work pcs.')
+                              : Column(
+                                  children: stagePending.entries.map((e) {
+                                    final ratio = pendingPcs > 0 ? (e.value.pendingPcs / pendingPcs).clamp(0.0, 1.0) : 0.0;
+                                    return Padding(
+                                      padding: const EdgeInsets.only(bottom: 12),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Text(e.key, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                              Text(
+                                                '${e.value.pendingPcs.toStringAsFixed(0)} pcs (${e.value.challans} ch)',
+                                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 6),
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(4),
+                                            child: LinearProgressIndicator(
+                                              value: ratio,
+                                              minHeight: 8,
+                                              backgroundColor: AppColors.info.withValues(alpha: 0.12),
+                                              valueColor: const AlwaysStoppedAnimation<Color>(AppColors.info),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                        ),
+                        AppSectionCard(
+                          title: 'What To Do Next',
+                          icon: Icons.bolt_outlined,
+                          child: openJobEntries.isEmpty
+                              ? const Text('All clear! No pending job work challans right now.')
+                              : Column(
+                                  children: openJobEntries.take(6).map((entry) {
+                                    final j = entry.value;
+                                    final d = _svc.daysSince(j['date'] as String?);
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(vertical: 4),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  'Ch #${j['ch']} • ${j['party']} (${j['stage']})',
+                                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                                                ),
+                                                Text(
+                                                  '${_svc.jobPendingPcs(j).toStringAsFixed(0)} pcs pending • ${d}d elapsed',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color: d >= 7 ? AppColors.loss : AppColors.warning,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          AppSecondaryButton(
+                                            label: 'Receive',
+                                            onPressed: () => _receiveJobPcsDialog(entry.key),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -517,40 +1381,68 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                 // 2. FABRIC
                 AppPageContainer(
                   title: 'Fabric Stock',
-                  subtitle: 'Total m, Damaged m, Available m, Rate & Stock Days',
+                  subtitle: 'Total m, Used m, Damaged m, Available m, Rate, Value (₹) & Stock Days',
                   actions: [
                     AppPrimaryButton(
                       label: 'Add Fabric',
                       icon: Icons.add,
-                      onPressed: _addFabricDialog,
+                      onPressed: () => _openFabricDialog(),
                     ),
                   ],
                   children: [
-                    if (fabrics.isEmpty)
+                    AppTextField(
+                      label: 'Search Fabric or Supplier',
+                      hint: 'Type fabric name or party...',
+                      onChanged: (v) => setState(() => _fabSearch = v),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    if (fabFiltered.isEmpty)
                       const AppEmptyState(
                         icon: Icons.layers_outlined,
-                        title: 'No Fabric Added Yet',
+                        title: 'No Fabric Found',
                         message: 'Tap "Add Fabric" or import your Production Manager JSON backup.',
                       )
                     else
                       AppDataTable(
-                        columns: const ['Fabric', 'Party', 'Total m', 'Damaged m', 'Available m', 'Purchase', 'Days', 'Rate'],
-                        rows: fabrics.map((f) {
+                        columns: const ['Fabric', 'Party', 'TPs', 'Total m', 'Used m', 'Dam m', 'Avail m', 'Rate', 'Value', 'Days', 'Actions'],
+                        rows: fabFiltered.map((entry) {
+                          final i = entry.key;
+                          final f = entry.value;
+                          final tps = (f['tps'] as List?) ?? const [];
                           final tot = _svc.fabricTotalMeters(f);
+                          final used = _svc.fabricUsedMeters(_state, f['id']);
                           final dam = _svc.fabricDamagedMeters(_state, f['id']);
                           final av = _svc.fabricAvailableMeters(_state, f);
+                          final val = _svc.fabricAvailableValue(_state, f);
                           return [
                             Text('${f['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
                             Text('${f['party'] ?? '—'}'),
+                            Text('${tps.length}'),
                             Text('$tot m'),
+                            Text('$used m'),
                             Text('$dam m'),
                             AppStatusBadge(
                               label: '$av m',
                               tone: av <= 0 ? AppStatusTone.danger : AppStatusTone.success,
                             ),
-                            Text('${f['date'] ?? '—'}'),
-                            Text('${_svc.daysSince(f['date'] as String?)}d'),
                             Text('₹${f['rate'] ?? 0}'),
+                            Text('₹${val.toStringAsFixed(0)}'),
+                            Text('${_svc.daysSince(f['date'] as String?)}d'),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Edit Fabric',
+                                  icon: const Icon(Icons.edit_outlined, size: 18),
+                                  onPressed: () => _openFabricDialog(editIndex: i),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete Fabric',
+                                  icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.loss),
+                                  onPressed: () => _deleteFabric(i),
+                                ),
+                              ],
+                            ),
                           ];
                         }).toList(),
                       ),
@@ -560,39 +1452,63 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                 // 3. PLANNING
                 AppPageContainer(
                   title: 'Production Planning',
-                  subtitle: 'Designs, per-piece consumption & 1-click Move to Job Work',
+                  subtitle: 'Multi-design plans, fabric consumption check & 1-click Move to Job Work',
                   actions: [
                     AppPrimaryButton(
                       label: 'New Planning',
                       icon: Icons.add,
-                      onPressed: _addPlanDialog,
+                      onPressed: () => _openPlanDialog(),
                     ),
                   ],
                   children: [
-                    if (plans.isEmpty)
+                    AppTextField(
+                      label: 'Search Plans',
+                      hint: 'Type Plan #, Design No., or Fabric...',
+                      onChanged: (v) => setState(() => _planSearch = v),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    if (planFiltered.isEmpty)
                       const AppEmptyState(
                         icon: Icons.design_services_outlined,
-                        title: 'No Production Plans Yet',
+                        title: 'No Production Plans Found',
                         message: 'Create a plan to calculate total fabric meters & start job work.',
                       )
                     else
                       AppDataTable(
-                        columns: const ['Plan #', 'Date', 'Fabric', 'Designs', 'Total m', 'Action'],
-                        rows: plans.map((p) {
+                        columns: const ['Plan #', 'Date', 'Fabric', 'Designs', 'Total Pcs', 'Total m', 'Actions'],
+                        rows: planFiltered.map((entry) {
+                          final i = entry.key;
+                          final p = entry.value;
                           final designs = (p['designs'] as List?) ?? const [];
                           final dSummary = designs
                               .whereType<Map>()
-                              .map((d) => '${d['no']} (${d['pcs']} pcs)')
+                              .map((d) => '${d['no']} (${d['pcs']})')
                               .join(', ');
                           return [
                             Text('#${p['no']}', style: const TextStyle(fontWeight: FontWeight.w700)),
                             Text('${p['date'] ?? '—'}'),
                             Text(_fabricName(p['fab'])),
                             Text(dSummary.isEmpty ? '—' : dSummary),
+                            Text(_svc.planTotalPcs(p).toStringAsFixed(0)),
                             Text('${_svc.planTotalMeters(p)} m'),
-                            AppSecondaryButton(
-                              label: 'Give Work →',
-                              onPressed: () => _addJobWorkDialog(planNo: (p['no'] as num?)?.toInt()),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                AppSecondaryButton(
+                                  label: 'Give Work →',
+                                  onPressed: () => _openJobWorkDialog(presetPlanNo: (p['no'] as num?)?.toInt()),
+                                ),
+                                IconButton(
+                                  tooltip: 'Edit Plan',
+                                  icon: const Icon(Icons.edit_outlined, size: 18),
+                                  onPressed: () => _openPlanDialog(editIndex: i),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete Plan',
+                                  icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.loss),
+                                  onPressed: () => _deletePlan(i),
+                                ),
+                              ],
                             ),
                           ];
                         }).toList(),
@@ -603,25 +1519,57 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                 // 4. JOB WORK
                 AppPageContainer(
                   title: 'Job Work & Challans',
-                  subtitle: 'Process, Party, Sent pcs, Received, Pending & Close/Reopen',
+                  subtitle: 'Search, filter by stage/status, Receive lots, Fabric return & Close/Reopen',
                   actions: [
                     AppPrimaryButton(
                       label: 'New Challan',
                       icon: Icons.add,
-                      onPressed: () => _addJobWorkDialog(),
+                      onPressed: () => _openJobWorkDialog(),
                     ),
                   ],
                   children: [
-                    if (jobs.isEmpty)
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 260,
+                          child: AppTextField(
+                            label: 'Search Challan / Party',
+                            hint: 'Type #, party, part...',
+                            onChanged: (v) => setState(() => _jobSearch = v),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 170,
+                          child: AppDropdownField<String>(
+                            label: 'Process',
+                            value: _jobStageFilter,
+                            items: ['All', ..._stages]
+                                .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                                .toList(),
+                            onChanged: (v) => setState(() => _jobStageFilter = v ?? 'All'),
+                          ),
+                        ),
+                        ...['All', 'Open', 'Closed'].map((st) => ChoiceChip(
+                              label: Text(st),
+                              selected: _jobStatusFilter == st,
+                              onSelected: (_) => setState(() => _jobStatusFilter = st),
+                            )),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    if (jobFiltered.isEmpty)
                       const AppEmptyState(
                         icon: Icons.work_outline,
-                        title: 'No Job Work Challans Yet',
-                        message: 'Tap "New Challan" or start one directly from Planning.',
+                        title: 'No Job Work Challans Found',
+                        message: 'Tap "New Challan" or clear your active filters.',
                       )
                     else
                       AppDataTable(
-                        columns: const ['Challan', 'Plan', 'Process', 'Part', 'Party', 'Given', 'Days', 'Sent', 'Recd', 'Pend', 'Status', 'Action'],
-                        rows: jobs.asMap().entries.map((entry) {
+                        columns: const ['Challan', 'Plan', 'Process', 'Part', 'Party', 'Given', 'Days', 'Sent', 'Recd', 'Pend', 'Status', 'Actions'],
+                        rows: jobFiltered.map((entry) {
                           final i = entry.key;
                           final j = entry.value;
                           final recd = _svc.jobReceivedPcs(j);
@@ -629,14 +1577,14 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                           final closed = j['closed'] == true;
                           return [
                             Text('#${j['ch']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                            Text(j['plan'] == 0 ? '—' : '#${j['plan']}'),
+                            Text((j['plan'] == null || j['plan'] == 0) ? '—' : '#${j['plan']}'),
                             Text('${j['stage']}'),
                             Text('${j['part']}'),
                             Text('${j['party']}'),
                             Text('${j['date']}'),
                             Text('${_svc.daysSince(j['date'] as String?)}d'),
                             Text('${j['pcs']}'),
-                            Text('${recd.toStringAsFixed(0)}'),
+                            Text(recd.toStringAsFixed(0)),
                             AppStatusBadge(
                               label: pend.toStringAsFixed(0),
                               tone: pend > 0 ? AppStatusTone.warning : AppStatusTone.success,
@@ -654,13 +1602,26 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                                     onPressed: () => _receiveJobPcsDialog(i),
                                   ),
                                 IconButton(
+                                  tooltip: 'Edit Challan',
+                                  icon: const Icon(Icons.edit_outlined, size: 18),
+                                  onPressed: () => _openJobWorkDialog(editIndex: i),
+                                ),
+                                IconButton(
                                   tooltip: closed ? 'Reopen Challan' : 'Close Challan',
-                                  icon: Icon(closed ? Icons.lock_open_outlined : Icons.check_circle_outline, size: 18),
+                                  icon: Icon(
+                                    closed ? Icons.lock_open_outlined : Icons.check_circle_outline,
+                                    size: 18,
+                                  ),
                                   onPressed: () async {
                                     jobs[i]['closed'] = !closed;
                                     _state['jobs'] = jobs;
                                     await _save('UPDATE', '${closed ? "Reopened" : "Closed"} Challan #${j['ch']}');
                                   },
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete Challan',
+                                  icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.loss),
+                                  onPressed: () => _deleteJob(i),
                                 ),
                               ],
                             ),
@@ -673,33 +1634,97 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                 // 5. FABRIC RETURN / DAMAGED
                 AppPageContainer(
                   title: 'Fabric Return & Damaged Log',
-                  subtitle: 'Party-wise damaged fabric & settlement tracking',
+                  subtitle: 'Party-wise damaged fabric, Pending / Settled tracking & Edit/Delete',
                   actions: [
                     AppPrimaryButton(
                       label: 'Add Damaged Fabric',
                       icon: Icons.add,
-                      onPressed: _addDamageDialog,
+                      onPressed: () => _openDamageDialog(),
                     ),
                   ],
                   children: [
-                    if (damages.isEmpty)
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 240,
+                          child: AppTextField(
+                            label: 'Search Party / Reason',
+                            hint: 'Type party, fabric, note...',
+                            onChanged: (v) => setState(() => _damSearch = v),
+                          ),
+                        ),
+                        if (fabrics.isNotEmpty)
+                          SizedBox(
+                            width: 190,
+                            child: AppDropdownField<dynamic>(
+                              label: 'Filter Fabric',
+                              value: _damFabFilter,
+                              items: [
+                                const DropdownMenuItem<dynamic>(value: null, child: Text('All Fabrics')),
+                                ...fabrics.map((f) => DropdownMenuItem<dynamic>(
+                                      value: f['id'],
+                                      child: Text('${f['name']}'),
+                                    )),
+                              ],
+                              onChanged: (v) => setState(() => _damFabFilter = v),
+                            ),
+                          ),
+                        ...['All', 'Pending', 'Settled'].map((st) => ChoiceChip(
+                              label: Text(st),
+                              selected: _damStatusFilter == st,
+                              onSelected: (_) => setState(() => _damStatusFilter = st),
+                            )),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    if (damFiltered.isEmpty)
                       const AppEmptyState(
                         icon: Icons.assignment_return_outlined,
-                        title: 'No Damaged Fabric Logged',
+                        title: 'No Damaged Fabric Found',
                         message: 'Tap "Add Damaged Fabric" to track party-wise damage.',
                       )
                     else
                       AppDataTable(
-                        columns: const ['Date', 'Fabric', 'Party', 'Meters', 'Reason'],
-                        rows: damages
-                            .map((d) => [
-                                  Text('${d['date'] ?? '—'}'),
-                                  Text(_fabricName(d['fab']), style: const TextStyle(fontWeight: FontWeight.w600)),
-                                  Text('${d['party'] ?? '—'}'),
-                                  AppStatusBadge(label: '${d['m']} m', tone: AppStatusTone.danger),
-                                  Text('${d['reason'] ?? '—'}'),
-                                ])
-                            .toList(),
+                        columns: const ['Date', 'Fabric', 'Party', 'Meters', 'Reason', 'Status', 'Actions'],
+                        rows: damFiltered.map((entry) {
+                          final i = entry.key;
+                          final d = entry.value;
+                          final isSettled = '${d['status'] ?? 'Pending'}' == 'Settled';
+                          return [
+                            Text('${d['date'] ?? '—'}'),
+                            Text(_fabricName(d['fab']), style: const TextStyle(fontWeight: FontWeight.w600)),
+                            Text('${d['party'] ?? '—'}'),
+                            AppStatusBadge(label: '${d['m']} m', tone: AppStatusTone.danger),
+                            Text('${d['reason'] ?? '—'}'),
+                            ActionChip(
+                              label: Text(isSettled ? 'SETTLED' : 'PENDING', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                              backgroundColor: (isSettled ? AppColors.profit : AppColors.warning).withValues(alpha: 0.16),
+                              onPressed: () async {
+                                damages[i]['status'] = isSettled ? 'Pending' : 'Settled';
+                                _state['damages'] = damages;
+                                await _save('UPDATE', 'Marked damage entry ${isSettled ? "Pending" : "Settled"} (${d['m']} m)');
+                              },
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Edit Entry',
+                                  icon: const Icon(Icons.edit_outlined, size: 18),
+                                  onPressed: () => _openDamageDialog(editIndex: i),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete Entry',
+                                  icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.loss),
+                                  onPressed: () => _deleteDamage(i),
+                                ),
+                              ],
+                            ),
+                          ];
+                        }).toList(),
                       ),
                   ],
                 ),
