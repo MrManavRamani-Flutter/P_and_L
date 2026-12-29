@@ -46,13 +46,31 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   String _profileInitial(String name) {
-    final t = name.trim();
-    return t.isEmpty ? 'U' : t[0].toUpperCase();
+    final parts = name
+        .replaceAll(RegExp(r'[^A-Za-z0-9\s]'), ' ')
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return 'U';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
   }
 
   String _shortFirstName(String name) {
-    final parts = name.trim().split(RegExp(r'\s+'));
-    return parts.isEmpty || parts.first.isEmpty ? 'Profile' : parts.first;
+    final parts = name
+        .replaceAll(RegExp(r'[^A-Za-z0-9\s]'), ' ')
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return 'Profile';
+    // Skip single-letter prefix like "M - Ramani" -> show "Ramani"
+    final meaningful = parts.firstWhere(
+      (p) => p.length > 1,
+      orElse: () => parts.last,
+    );
+    return meaningful;
   }
 
   void _openBackupSettings() {

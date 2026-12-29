@@ -574,7 +574,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
         Wrap(
           spacing: AppSpacing.md,
           runSpacing: AppSpacing.sm,
-          crossAxisAlignment: WrapCrossAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.end,
           children: [
             SizedBox(
               width: 150,
@@ -605,34 +605,81 @@ class _InventoryScreenState extends State<InventoryScreen> {
         if (visible.isEmpty)
           _rows.isEmpty
               ? AppSectionCard(
-                  title: 'Quick Start Guide (Fresh Zero-Data Setup)',
+                  title: 'Quick Start Guide',
+                  subtitle: 'App abhi clean hai (0 records). 3 simple steps mein kaam start karein:',
                   icon: Icons.rocket_launch_outlined,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: ResponsiveGrid(
+                    minItemWidth: 240,
+                    maxColumns: 3,
                     children: [
-                      const Text(
-                        'App abhi bilkul clean hai (0 old records). Sirf 3 simple steps mein kaam start karein:',
-                        style: TextStyle(fontSize: 13),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.45)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const AppStatusBadge(label: 'Step 1', tone: AppStatusTone.info),
+                            const SizedBox(height: 8),
+                            const Text('Add Your First SKU', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                            const SizedBox(height: 4),
+                            Text(
+                              'SKU code, opening stock, lead days aur rate add karein.',
+                              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                            ),
+                            const SizedBox(height: 12),
+                            AppPrimaryButton(
+                              label: 'Add First SKU',
+                              icon: Icons.add,
+                              onPressed: () => _openSkuDialog(),
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 10,
-                        children: [
-                          AppPrimaryButton(
-                            label: '1. Add First SKU',
-                            icon: Icons.add,
-                            onPressed: () => _openSkuDialog(),
-                          ),
-                          const AppStatusBadge(
-                            label: '2. Settings → Restore → Import Excel (Live Progress)',
-                            tone: AppStatusTone.info,
-                          ),
-                          const AppStatusBadge(
-                            label: '3. Settings → Backup → Connect Google Drive (2h Auto-Backup)',
-                            tone: AppStatusTone.success,
-                          ),
-                        ],
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.45)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const AppStatusBadge(label: 'Step 2', tone: AppStatusTone.warning),
+                            const SizedBox(height: 8),
+                            const Text('Import Existing Excel', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Settings → Restore se reference .xlsx file live progress bar ke saath import karein.',
+                              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.45)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const AppStatusBadge(label: 'Step 3', tone: AppStatusTone.success),
+                            const SizedBox(height: 8),
+                            const Text('Auto-Backup & Sync', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Settings → Backup se Google Drive connect karke Daily/Weekly/Monthly safe backup paayein.',
+                              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
