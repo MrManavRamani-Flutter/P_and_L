@@ -83,6 +83,25 @@ class ExcelWorkbookImportService {
   static final ExcelWorkbookImportService instance = ExcelWorkbookImportService._();
   final _uuid = const Uuid();
 
+  String? _cachedFilePath;
+  Excel? _cachedExcel;
+
+  /// Step 0: Open native file picker (returns immediately without blocking UI).
+  Future<({String path, String name})?> pickExcelFile() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Excel Workbook', extensions: ['xlsx']),
+      ],
+    );
+    if (file == null) return null;
+    return (path: file.path, name: file.name);
+  }
+
+  void clearCache() {
+    _cachedFilePath = null;
+    _cachedExcel = null;
+  }
+
   String _cellStr(List<Data?> row, int idx) {
     if (idx < 0 || idx >= row.length) return '';
     return row[idx]?.value?.toString().trim() ?? '';
@@ -121,16 +140,34 @@ class ExcelWorkbookImportService {
 
   /// Step 1: Pick `.xlsx` file & compare every row against live SQLite DB.
   /// Returns `null` if user cancelled the picker.
-  Future<ExcelImportPreview?> pickAndCompareExcel() async {
-    final file = await openFile(
-      acceptedTypeGroups: const [
-        XTypeGroup(label: 'Excel Workbook', extensions: ['xlsx']),
-      ],
+  Future<ExcelImportPreview?> pickAndCompareExcel({
+    void Function(String stage, int done, int total)? onProgress,
+  }) async {
+    final picked = await pickExcelFile();
+    if (picked == null) return null;
+    return compareExcelFile(
+      filePath: picked.path,
+      fileName: picked.name,
+      onProgress: onProgress,
     );
-    if (file == null) return null;
+  }
 
-    final bytes = await File(file.path).readAsBytes();
+  /// Step 1b: Decode (cached once!) & compare every row against live SQLite DB.
+  Future<ExcelImportPreview> compareExcelFile({
+    required String filePath,
+    required String fileName,
+    void Function(String stage, int done, int total)? onProgress,
+  }) async {
+    onProgress?.call('Reading Excel file ($fileName)...', 0, 1);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final bytes = await File(filePath).readAsBytes();
+    onProgress?.call('Decoding Excel sheets (please wait)...', 0, 1);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
     final excel = Excel.decodeBytes(bytes);
+    _cachedFilePath = filePath;
+    _cachedExcel = excel;
+    onProgress?.call('Comparing sheets with database...', 0, excel.tables.length);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
     final db = await AppDatabase.instance.database;
 
     // Load live lookup keys
@@ -296,8 +333,8 @@ class ExcelWorkbookImportService {
     }
 
     return ExcelImportPreview(
-      filePath: file.path,
-      fileName: file.name,
+      filePath: filePath,
+      fileName: fileName,
       newCount: newCount,
       identicalDuplicates: dupCount,
       skuConflicts: conflicts,
@@ -305,6 +342,7 @@ class ExcelWorkbookImportService {
   }
 
   /// Step 2: Execute import using the user's chosen [ImportConflictMode].
+  /// Reuses cached decoded [Excel] if already scanned (2x faster!).
   /// Optional [onProgress] callback reports real-time `(stage, done, total)` counts.
   Future<ExcelImportReport> executeImport({
     required String filePath,
@@ -312,10 +350,17 @@ class ExcelWorkbookImportService {
     required ImportConflictMode mode,
     void Function(String stage, int done, int total)? onProgress,
   }) async {
-    onProgress?.call('Reading Excel workbook...', 0, 1);
-    await Future<void>.delayed(Duration.zero);
-    final bytes = await File(filePath).readAsBytes();
-    final excel = Excel.decodeBytes(bytes);
+    Excel excel;
+    if (_cachedFilePath == filePath && _cachedExcel != null) {
+      excel = _cachedExcel!;
+      onProgress?.call('Using decoded workbook (fast mode)...', 0, 1);
+      await Future<void>.delayed(Duration.zero);
+    } else {
+      onProgress?.call('Reading Excel workbook...', 0, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      final bytes = await File(filePath).readAsBytes();
+      excel = Excel.decodeBytes(bytes);
+    }
     final db = await AppDatabase.instance.database;
     final now = AppDateUtils.nowIsoUtc();
     final dev = DeviceInfoUtils.deviceId;
@@ -874,6 +919,7 @@ class ExcelWorkbookImportService {
     });
 
     onProgress?.call('Completed!', totalRows, totalRows);
+    clearCache();
     return ExcelImportReport(
       skus: skuCount,
       freshInward: freshCount,

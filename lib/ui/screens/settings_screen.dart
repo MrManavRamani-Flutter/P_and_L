@@ -198,26 +198,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _importExcelWorkbook() async {
+    final picked = await ExcelWorkbookImportService.instance.pickExcelFile();
+    if (picked == null || !mounted) return;
+
     setState(() => _importing = true);
-    try {
-      final preview = await ExcelWorkbookImportService.instance.pickAndCompareExcel();
-      if (!mounted) return;
-      if (preview == null) {
-        setState(() => _importing = false);
-        return;
-      }
 
-      ImportConflictMode chosenMode = ImportConflictMode.skipDuplicates;
-      if (preview.hasDuplicatesOrConflicts) {
-        setState(() => _importing = false);
-        final decision = await _showImportCompareDialog(preview);
-        if (decision == null || !mounted) return; // User chose Cancel (Add Nothing).
-        chosenMode = decision;
-        setState(() => _importing = true);
-      }
-
+    Future<T> runWithProgress<T>({
+      required String title,
+      required Future<T> Function(void Function(String stage, int done, int total) onProgress) task,
+    }) async {
       final progressNotifier = ValueNotifier<({String stage, int done, int total})>(
-        (stage: 'Starting import...', done: 0, total: 1),
+        (stage: 'Starting...', done: 0, total: 1),
       );
       var dialogOpen = true;
       showDialog<void>(
@@ -226,12 +217,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         builder: (ctx) => PopScope(
           canPop: false,
           child: AlertDialog(
-            title: Text('Importing ${preview.fileName}'),
+            title: Text(title),
             content: SizedBox(
-              width: 420,
+              width: 440,
               child: ValueListenableBuilder<({String stage, int done, int total})>(
                 valueListenable: progressNotifier,
                 builder: (_, p, __) {
+                  final indeterminate = p.total <= 1 && p.done == 0;
                   final safeTotal = p.total > 0 ? p.total : 1;
                   final ratio = (p.done / safeTotal).clamp(0.0, 1.0);
                   final pct = (ratio * 100).round();
@@ -245,26 +237,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 12),
-                      LinearProgressIndicator(value: p.total <= 1 && p.done == 0 ? null : ratio),
+                      LinearProgressIndicator(value: indeterminate ? null : ratio),
                       const SizedBox(height: 10),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Done: ${p.done} / ${p.total}'),
-                          Text(
-                            '$pct%',
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Remaining: $remaining rows',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                      if (!indeterminate) ...[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Done: ${p.done} / ${p.total}'),
+                            Text(
+                              '$pct%',
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ],
                         ),
-                      ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Remaining: $remaining rows',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ],
                   );
                 },
@@ -274,22 +268,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ).whenComplete(() => dialogOpen = false);
 
-      ExcelImportReport report;
       try {
-        report = await ExcelWorkbookImportService.instance.executeImport(
-          filePath: preview.filePath,
-          fileName: preview.fileName,
-          mode: chosenMode,
-          onProgress: (stage, done, total) {
-            progressNotifier.value = (stage: stage, done: done, total: total);
-          },
-        );
+        return await task((stage, done, total) {
+          progressNotifier.value = (stage: stage, done: done, total: total);
+        });
       } finally {
         if (dialogOpen && mounted) {
           Navigator.of(context, rootNavigator: true).pop();
         }
         progressNotifier.dispose();
       }
+    }
+
+    try {
+      final preview = await runWithProgress<ExcelImportPreview>(
+        title: 'Scanning ${picked.name}',
+        task: (onProgress) => ExcelWorkbookImportService.instance.compareExcelFile(
+          filePath: picked.path,
+          fileName: picked.name,
+          onProgress: onProgress,
+        ),
+      );
+      if (!mounted) return;
+
+      ImportConflictMode chosenMode = ImportConflictMode.skipDuplicates;
+      if (preview.hasDuplicatesOrConflicts) {
+        setState(() => _importing = false);
+        final decision = await _showImportCompareDialog(preview);
+        if (decision == null || !mounted) {
+          ExcelWorkbookImportService.instance.clearCache();
+          return;
+        }
+        chosenMode = decision;
+        setState(() => _importing = true);
+      }
+
+      final report = await runWithProgress<ExcelImportReport>(
+        title: 'Importing ${preview.fileName}',
+        task: (onProgress) => ExcelWorkbookImportService.instance.executeImport(
+          filePath: preview.filePath,
+          fileName: preview.fileName,
+          mode: chosenMode,
+          onProgress: onProgress,
+        ),
+      );
       if (!mounted) return;
       setState(() {
         _lastImport = report;
@@ -300,6 +322,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'Imported ${report.total} new/updated rows (${report.skipped} duplicates skipped)!',
       );
     } catch (e) {
+      ExcelWorkbookImportService.instance.clearCache();
       if (!mounted) return;
       setState(() => _importing = false);
       AppSnackbar.error(context, 'Excel import failed: $e');
