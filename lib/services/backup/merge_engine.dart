@@ -144,6 +144,17 @@ class MergeEngine {
           } catch (_) {
             continue; // Table absent in older backup schema
           }
+          if (incomingRows.isEmpty) continue;
+
+          // O(1) in-memory index of existing rows (replaces N per-row SELECT queries!)
+          final existingRows = await txn.query(table);
+          final existingById = <String, Map<String, Object?>>{
+            for (final r in existingRows)
+              if (r[pk] is String && (r[pk] as String).isNotEmpty) r[pk] as String: r,
+          };
+
+          final batch = txn.batch();
+          var pendingOps = 0;
 
           for (final rawIncoming in incomingRows) {
             // Filter incoming keys to columns present in the live DB table so:
@@ -155,25 +166,21 @@ class MergeEngine {
             };
             final id = incoming[pk] as String?;
             if (id == null || id.isEmpty) continue;
-            final existingRows = await txn.query(
-              table,
-              where: '$pk = ?',
-              whereArgs: [id],
-              limit: 1,
-            );
 
-            if (existingRows.isEmpty) {
-              await txn.insert(table, incoming, conflictAlgorithm: ConflictAlgorithm.ignore);
+            final existing = existingById[id];
+            if (existing == null) {
+              batch.insert(table, incoming, conflictAlgorithm: ConflictAlgorithm.ignore);
+              existingById[id] = incoming;
               inserted++;
+              pendingOps++;
               continue;
             }
 
-            final existing = existingRows.first;
             final inUpdated = (incoming[tsCol] as String?) ?? '';
             final exUpdated = (existing[tsCol] as String?) ?? '';
 
             if (inUpdated.compareTo(exUpdated) > 0) {
-              await txn.insert(DbConstants.tableConflictLogs, {
+              batch.insert(DbConstants.tableConflictLogs, {
                 'conflict_uuid': _uuid.v4(),
                 'table_name': table,
                 'record_uuid': id,
@@ -182,10 +189,16 @@ class MergeEngine {
                 'loser_payload_json': jsonEncode(existing),
                 'detected_at': AppDateUtils.nowIsoUtc(),
               });
-              await txn.update(table, incoming, where: '$pk = ?', whereArgs: [id]);
+              batch.update(table, incoming, where: '$pk = ?', whereArgs: [id]);
+              existingById[id] = incoming;
               updated++;
               conflicts++;
+              pendingOps += 2;
             }
+          }
+
+          if (pendingOps > 0) {
+            await batch.commit(noResult: true);
           }
         }
       });

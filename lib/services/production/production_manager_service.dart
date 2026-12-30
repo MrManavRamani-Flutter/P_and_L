@@ -116,6 +116,56 @@ class ProductionManagerService {
     return n2(tps.fold<double>(0, (s, v) => s + ((v as num?)?.toDouble() ?? 0)));
   }
 
+  /// Single O(J + P + D) linear pass computing used & damaged meters for ALL fabrics.
+  Map<dynamic, ({double used, double damaged})> computeAllFabricUsage(Map<String, dynamic> state) {
+    final jobs = (state['jobs'] as List?) ?? const [];
+    final plans = (state['plans'] as List?) ?? const [];
+    final damages = (state['damages'] as List?) ?? const [];
+
+    final planByNo = <dynamic, Map>{};
+    for (final p in plans) {
+      if (p is Map && p['no'] != null) planByNo[p['no']] = p;
+    }
+
+    final usedMap = <dynamic, double>{};
+    for (final j in jobs) {
+      if (j is! Map) continue;
+      final stage = '${j['stage'] ?? ''}'.trim().toLowerCase();
+      if (stage == 'press') continue;
+      final p = planByNo[j['plan']];
+      if (p == null) continue;
+      final part = '${j['part'] ?? ''}'.trim().toLowerCase();
+      final fid = part == 'dupatta'
+          ? p['dfab']
+          : part == 'inner'
+              ? p['ifab']
+              : p['fab'];
+      if (fid != null) {
+        final sentM = (j['m'] as num?)?.toDouble() ?? 0;
+        final retM = (j['fr'] as num?)?.toDouble() ?? 0;
+        usedMap[fid] = (usedMap[fid] ?? 0) + max(0, sentM - retM);
+      }
+      if (j['im'] != null && p['ifab'] != null) {
+        final ifab = p['ifab'];
+        usedMap[ifab] = (usedMap[ifab] ?? 0) + ((j['im'] as num?)?.toDouble() ?? 0);
+      }
+    }
+
+    final damMap = <dynamic, double>{};
+    for (final d in damages) {
+      if (d is Map && d['fab'] != null) {
+        final fid = d['fab'];
+        damMap[fid] = (damMap[fid] ?? 0) + ((d['m'] as num?)?.toDouble() ?? 0);
+      }
+    }
+
+    final allIds = <dynamic>{...usedMap.keys, ...damMap.keys};
+    return {
+      for (final id in allIds)
+        id: (used: n2(usedMap[id] ?? 0), damaged: n2(damMap[id] ?? 0)),
+    };
+  }
+
   double fabricDamagedMeters(Map<String, dynamic> state, dynamic fabricId) {
     final damages = (state['damages'] as List?) ?? const [];
     double sum = 0;
@@ -128,34 +178,7 @@ class ProductionManagerService {
   }
 
   double fabricUsedMeters(Map<String, dynamic> state, dynamic fabricId) {
-    final jobs = (state['jobs'] as List?) ?? const [];
-    final plans = (state['plans'] as List?) ?? const [];
-    double u = 0;
-    for (final j in jobs) {
-      if (j is! Map) continue;
-      final stage = '${j['stage'] ?? ''}'.trim().toLowerCase();
-      if (stage == 'press') continue;
-      final p = plans.cast<Map?>().firstWhere(
-            (x) => x != null && x['no'] == j['plan'],
-            orElse: () => null,
-          );
-      if (p == null) continue;
-      final part = '${j['part'] ?? ''}'.trim().toLowerCase();
-      final fid = part == 'dupatta'
-          ? p['dfab']
-          : part == 'inner'
-              ? p['ifab']
-              : p['fab'];
-      if (fid == fabricId) {
-        final sentM = (j['m'] as num?)?.toDouble() ?? 0;
-        final retM = (j['fr'] as num?)?.toDouble() ?? 0;
-        u += max(0, sentM - retM);
-      }
-      if (j['im'] != null && p['ifab'] == fabricId) {
-        u += (j['im'] as num?)?.toDouble() ?? 0;
-      }
-    }
-    return n2(u);
+    return computeAllFabricUsage(state)[fabricId]?.used ?? 0.0;
   }
 
   double fabricAvailableMeters(Map<String, dynamic> state, Map<String, dynamic> f) {

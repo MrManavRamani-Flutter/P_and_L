@@ -544,6 +544,29 @@ class ExcelWorkbookImportService {
     int silaiCount = 0, silaiLotCount = 0, embCount = 0, skippedCount = 0;
 
     await db.transaction((txn) async {
+      var batch = txn.batch();
+      var batchOps = 0;
+
+      Future<void> flushBatch() async {
+        if (batchOps > 0) {
+          await batch.commit(noResult: true);
+          batch = txn.batch();
+          batchOps = 0;
+        }
+      }
+
+      Future<void> qInsert(
+        String table,
+        Map<String, Object?> values, {
+        ConflictAlgorithm? conflictAlgorithm,
+      }) async {
+        batch.insert(table, values, conflictAlgorithm: conflictAlgorithm);
+        batchOps++;
+        if (batchOps >= 400) {
+          await flushBatch();
+        }
+      }
+
       for (final entry in excel.tables.entries) {
         final name = entry.key.trim().toLowerCase();
         final rows = entry.value.rows;
@@ -588,7 +611,7 @@ class ExcelWorkbookImportService {
             }
             final itemUuid = existingUuid ?? _uuid.v4();
             skuUuidMap[sku] = itemUuid;
-            await txn.insert(
+            await qInsert(
               SkuItem.tableName,
               SkuItem(
                 skuUuid: itemUuid,
@@ -645,7 +668,7 @@ class ExcelWorkbookImportService {
                   continue;
                 }
                 movKeys.add(key);
-                await txn.insert(
+                await qInsert(
                   StockMovement.tableName,
                   StockMovement(
                     movementUuid: _uuid.v4(),
@@ -686,7 +709,7 @@ class ExcelWorkbookImportService {
               continue;
             }
             movKeys.add(key);
-            await txn.insert(
+            await qInsert(
               StockMovement.tableName,
               StockMovement(
                 movementUuid: _uuid.v4(),
@@ -789,7 +812,7 @@ class ExcelWorkbookImportService {
                   continue;
                 }
                 saleKeys.add(key);
-                await txn.insert(
+                await qInsert(
                   PortalSale.tableName,
                   PortalSale(
                     saleUuid: _uuid.v4(),
@@ -826,7 +849,7 @@ class ExcelWorkbookImportService {
               continue;
             }
             saleKeys.add(key);
-            await txn.insert(
+            await qInsert(
               PortalSale.tableName,
               PortalSale(
                 saleUuid: _uuid.v4(),
@@ -888,7 +911,7 @@ class ExcelWorkbookImportService {
             silaiKeys.add(key);
 
             final silaiId = _uuid.v4();
-            await txn.insert(
+            await qInsert(
               SilaiProgram.tableName,
               SilaiProgram(
                 silaiUuid: silaiId,
@@ -916,7 +939,7 @@ class ExcelWorkbookImportService {
                 if (lQty <= 0) continue;
                 final rawDate = lc.dateCol >= 0 ? _cellStr(row, lc.dateCol) : '';
                 final lDate = rawDate.isNotEmpty ? _normDate(rawDate) : proD;
-                await txn.insert(
+                await qInsert(
                   SilaiLot.tableName,
                   SilaiLot(
                     lotUuid: _uuid.v4(),
@@ -935,7 +958,7 @@ class ExcelWorkbookImportService {
               if (importedLots == 0 && iRecv >= 0) {
                 final recvQty = _cellInt(row, iRecv);
                 if (recvQty > 0) {
-                  await txn.insert(
+                  await qInsert(
                     SilaiLot.tableName,
                     SilaiLot(
                       lotUuid: _uuid.v4(),
@@ -959,7 +982,7 @@ class ExcelWorkbookImportService {
                 final lotDate = iLastLotDate >= 0 && _cellStr(row, iLastLotDate).isNotEmpty
                     ? _normDate(_cellStr(row, iLastLotDate))
                     : proD;
-                await txn.insert(
+                await qInsert(
                   SilaiLot.tableName,
                   SilaiLot(
                     lotUuid: _uuid.v4(),
@@ -1011,7 +1034,7 @@ class ExcelWorkbookImportService {
             embKeys.add(key);
 
             final recv = _cellInt(row, iRecv);
-            await txn.insert(
+            await qInsert(
               EmbProgram.tableName,
               EmbProgram(
                 embUuid: _uuid.v4(),
@@ -1034,6 +1057,7 @@ class ExcelWorkbookImportService {
           }
         }
       }
+      await flushBatch();
     });
 
     onProgress?.call('Completed!', totalRows, totalRows);
