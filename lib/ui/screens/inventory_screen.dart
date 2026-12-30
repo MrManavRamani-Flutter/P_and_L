@@ -31,6 +31,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
   bool _loading = true;
   _StockFilter _filter = _StockFilter.all;
   String _sizeFilter = 'All';
+  String _designFilter = 'All';
+  String _extraFilter = 'All'; // All | healthy | negative | zero_rate | with_photo | no_photo
+  String _sortBy = 'sku_asc'; // sku_asc | stock_desc | stock_asc | sale30_desc | preq_desc | age_desc
   bool _onlyHighAge = false;
 
   @override
@@ -509,6 +512,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
       ..sort();
     final safeSize = sizes.contains(_sizeFilter) ? _sizeFilter : 'All';
 
+    final designs = <String>{
+      'All',
+      ..._rows.map((r) {
+        final code = r.sku.skuCode.trim().toUpperCase();
+        final parts = code.split('-');
+        return parts.length > 1 ? parts.sublist(0, parts.length - 1).join('-') : code;
+      }).where((d) => d.isNotEmpty),
+    }.toList()
+      ..sort();
+    final safeDesign = designs.contains(_designFilter) ? _designFilter : 'All';
+
     final visible = _rows.where((r) {
       final matchesCard = switch (_filter) {
         _StockFilter.all => true,
@@ -520,9 +534,33 @@ class _InventoryScreenState extends State<InventoryScreen> {
       };
       if (!matchesCard) return false;
       if (safeSize != 'All' && r.sku.size.trim().toUpperCase() != safeSize) return false;
+      if (safeDesign != 'All') {
+        final code = r.sku.skuCode.trim().toUpperCase();
+        final parts = code.split('-');
+        final d = parts.length > 1 ? parts.sublist(0, parts.length - 1).join('-') : code;
+        if (d != safeDesign) return false;
+      }
       if (_onlyHighAge && (r.stockAgeDays == null || r.stockAgeDays! < 90)) return false;
-      return true;
+      final hasPhoto = _skusWithPhoto.contains(r.sku.skuCode.toUpperCase());
+      final matchesExtra = switch (_extraFilter) {
+        'healthy' => r.officeInventory > 3,
+        'negative' => r.officeInventory < 0,
+        'zero_rate' => r.sku.price2026Paise <= 0,
+        'with_photo' => hasPhoto,
+        'no_photo' => !hasPhoto,
+        _ => true,
+      };
+      return matchesExtra;
     }).toList();
+
+    visible.sort((a, b) => switch (_sortBy) {
+          'stock_desc' => b.officeInventory.compareTo(a.officeInventory),
+          'stock_asc' => a.officeInventory.compareTo(b.officeInventory),
+          'sale30_desc' => b.last30DaysSale.compareTo(a.last30DaysSale),
+          'preq_desc' => b.productionRequirement.compareTo(a.productionRequirement),
+          'age_desc' => (b.stockAgeDays ?? -1).compareTo(a.stockAgeDays ?? -1),
+          _ => a.sku.skuCode.compareTo(b.sku.skuCode),
+        });
 
     return AppPageContainer(
       title: 'Stock Master',
@@ -678,12 +716,53 @@ class _InventoryScreenState extends State<InventoryScreen> {
           crossAxisAlignment: WrapCrossAlignment.end,
           children: [
             SizedBox(
-              width: 150,
+              width: 190,
               child: AppDropdownField<String>(
-                label: 'Filter by Size',
+                label: 'Design / Style',
+                value: safeDesign,
+                items: designs.map((d) => DropdownMenuItem(value: d, child: Text(d))).toList(),
+                onChanged: (v) => setState(() => _designFilter = v ?? 'All'),
+              ),
+            ),
+            SizedBox(
+              width: 130,
+              child: AppDropdownField<String>(
+                label: 'Size',
                 value: safeSize,
                 items: sizes.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
                 onChanged: (v) => setState(() => _sizeFilter = v ?? 'All'),
+              ),
+            ),
+            SizedBox(
+              width: 185,
+              child: AppDropdownField<String>(
+                label: 'Stock / Rate / Photo',
+                value: _extraFilter,
+                items: const [
+                  DropdownMenuItem(value: 'All', child: Text('All Items')),
+                  DropdownMenuItem(value: 'healthy', child: Text('Healthy Stock (>3)')),
+                  DropdownMenuItem(value: 'negative', child: Text('Negative Stock (<0)')),
+                  DropdownMenuItem(value: 'zero_rate', child: Text('Missing Rate (₹0)')),
+                  DropdownMenuItem(value: 'with_photo', child: Text('With Design Photo')),
+                  DropdownMenuItem(value: 'no_photo', child: Text('Without Photo')),
+                ],
+                onChanged: (v) => setState(() => _extraFilter = v ?? 'All'),
+              ),
+            ),
+            SizedBox(
+              width: 190,
+              child: AppDropdownField<String>(
+                label: 'Sort By',
+                value: _sortBy,
+                items: const [
+                  DropdownMenuItem(value: 'sku_asc', child: Text('SKU (A → Z)')),
+                  DropdownMenuItem(value: 'stock_desc', child: Text('Office Stock (High → Low)')),
+                  DropdownMenuItem(value: 'stock_asc', child: Text('Office Stock (Low → High)')),
+                  DropdownMenuItem(value: 'sale30_desc', child: Text('30d Sale (High → Low)')),
+                  DropdownMenuItem(value: 'preq_desc', child: Text('P Req (High → Low)')),
+                  DropdownMenuItem(value: 'age_desc', child: Text('Stock Age (Oldest First)')),
+                ],
+                onChanged: (v) => setState(() => _sortBy = v ?? 'sku_asc'),
               ),
             ),
             FilterChip(
@@ -691,12 +770,25 @@ class _InventoryScreenState extends State<InventoryScreen> {
               selected: _onlyHighAge,
               onSelected: (val) => setState(() => _onlyHighAge = val),
             ),
-            if (safeSize != 'All' || _onlyHighAge)
+            AppStatusBadge(
+              label: 'Showing ${visible.length} / ${_rows.length}',
+              tone: AppStatusTone.info,
+            ),
+            if (safeSize != 'All' ||
+                safeDesign != 'All' ||
+                _extraFilter != 'All' ||
+                _sortBy != 'sku_asc' ||
+                _filter != _StockFilter.all ||
+                _onlyHighAge)
               AppSecondaryButton(
-                label: 'Reset Extra Filters',
+                label: 'Reset Filters',
                 icon: Icons.filter_alt_off_outlined,
                 onPressed: () => setState(() {
+                  _filter = _StockFilter.all;
                   _sizeFilter = 'All';
+                  _designFilter = 'All';
+                  _extraFilter = 'All';
+                  _sortBy = 'sku_asc';
                   _onlyHighAge = false;
                 }),
               ),

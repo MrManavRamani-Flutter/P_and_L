@@ -42,6 +42,7 @@ class ProductionManagerService {
         'returns': <dynamic>[],
         'damages': <dynamic>[],
         'nextChallanNo': 1,
+        'nextReturnChallanNo': 1,
       };
 
   Future<Map<String, dynamic>> loadState() async {
@@ -56,15 +57,7 @@ class ProductionManagerService {
     if (rows.isEmpty) return emptyState();
     try {
       final raw = jsonDecode(rows.first['payload_json'] as String) as Map<String, dynamic>;
-      return {
-        'fabrics': List<dynamic>.from((raw['fabrics'] as List?) ?? const []),
-        'plans': List<dynamic>.from((raw['plans'] as List?) ?? const []),
-        'jobs': List<dynamic>.from((raw['jobs'] as List?) ?? const []),
-        'inward': List<dynamic>.from((raw['inward'] as List?) ?? const []),
-        'returns': List<dynamic>.from((raw['returns'] as List?) ?? const []),
-        'damages': List<dynamic>.from((raw['damages'] as List?) ?? const []),
-        'nextChallanNo': (raw['nextChallanNo'] as num?)?.toInt() ?? 1,
-      };
+      return normalizeState(raw);
     } catch (_) {
       return emptyState();
     }
@@ -117,22 +110,23 @@ class ProductionManagerService {
   }
 
   /// Single O(J + P + D) linear pass computing used & damaged meters for ALL fabrics.
-  Map<dynamic, ({double used, double damaged})> computeAllFabricUsage(Map<String, dynamic> state) {
+  /// Keys are stringified (`'$id'`) so int vs String fabric IDs in JSON match 100%.
+  Map<String, ({double used, double damaged})> computeAllFabricUsage(Map<String, dynamic> state) {
     final jobs = (state['jobs'] as List?) ?? const [];
     final plans = (state['plans'] as List?) ?? const [];
     final damages = (state['damages'] as List?) ?? const [];
 
-    final planByNo = <dynamic, Map>{};
+    final planByNo = <String, Map>{};
     for (final p in plans) {
-      if (p is Map && p['no'] != null) planByNo[p['no']] = p;
+      if (p is Map && p['no'] != null) planByNo['${p['no']}'] = p;
     }
 
-    final usedMap = <dynamic, double>{};
+    final usedMap = <String, double>{};
     for (final j in jobs) {
       if (j is! Map) continue;
       final stage = '${j['stage'] ?? ''}'.trim().toLowerCase();
       if (stage == 'press') continue;
-      final p = planByNo[j['plan']];
+      final p = planByNo['${j['plan']}'];
       if (p == null) continue;
       final part = '${j['part'] ?? ''}'.trim().toLowerCase();
       final fid = part == 'dupatta'
@@ -140,26 +134,27 @@ class ProductionManagerService {
           : part == 'inner'
               ? p['ifab']
               : p['fab'];
-      if (fid != null) {
+      if (fid != null && '$fid'.isNotEmpty) {
+        final key = '$fid';
         final sentM = (j['m'] as num?)?.toDouble() ?? 0;
         final retM = (j['fr'] as num?)?.toDouble() ?? 0;
-        usedMap[fid] = (usedMap[fid] ?? 0) + max(0, sentM - retM);
+        usedMap[key] = (usedMap[key] ?? 0) + max(0, sentM - retM);
       }
-      if (j['im'] != null && p['ifab'] != null) {
-        final ifab = p['ifab'];
-        usedMap[ifab] = (usedMap[ifab] ?? 0) + ((j['im'] as num?)?.toDouble() ?? 0);
+      if (j['im'] != null && p['ifab'] != null && '${p['ifab']}'.isNotEmpty) {
+        final ikey = '${p['ifab']}';
+        usedMap[ikey] = (usedMap[ikey] ?? 0) + ((j['im'] as num?)?.toDouble() ?? 0);
       }
     }
 
-    final damMap = <dynamic, double>{};
+    final damMap = <String, double>{};
     for (final d in damages) {
-      if (d is Map && d['fab'] != null) {
-        final fid = d['fab'];
-        damMap[fid] = (damMap[fid] ?? 0) + ((d['m'] as num?)?.toDouble() ?? 0);
+      if (d is Map && d['fab'] != null && '${d['fab']}'.isNotEmpty) {
+        final key = '${d['fab']}';
+        damMap[key] = (damMap[key] ?? 0) + ((d['m'] as num?)?.toDouble() ?? 0);
       }
     }
 
-    final allIds = <dynamic>{...usedMap.keys, ...damMap.keys};
+    final allIds = <String>{...usedMap.keys, ...damMap.keys};
     return {
       for (final id in allIds)
         id: (used: n2(usedMap[id] ?? 0), damaged: n2(damMap[id] ?? 0)),
@@ -167,10 +162,12 @@ class ProductionManagerService {
   }
 
   double fabricDamagedMeters(Map<String, dynamic> state, dynamic fabricId) {
+    if (fabricId == null) return 0;
+    final key = '$fabricId';
     final damages = (state['damages'] as List?) ?? const [];
     double sum = 0;
     for (final d in damages) {
-      if (d is Map && d['fab'] == fabricId) {
+      if (d is Map && '${d['fab']}' == key) {
         sum += (d['m'] as num?)?.toDouble() ?? 0;
       }
     }
@@ -178,7 +175,8 @@ class ProductionManagerService {
   }
 
   double fabricUsedMeters(Map<String, dynamic> state, dynamic fabricId) {
-    return computeAllFabricUsage(state)[fabricId]?.used ?? 0.0;
+    if (fabricId == null) return 0;
+    return computeAllFabricUsage(state)['$fabricId']?.used ?? 0.0;
   }
 
   double fabricAvailableMeters(Map<String, dynamic> state, Map<String, dynamic> f) {
@@ -188,12 +186,12 @@ class ProductionManagerService {
   }
 
   double fabricAvailableValue(Map<String, dynamic> state, Map<String, dynamic> f) {
-    final rate = (f['rate'] as num?)?.toDouble() ?? 0;
+    final rate = double.tryParse('${f['rate'] ?? 0}') ?? 0;
     return n2(max(0, fabricAvailableMeters(state, f)) * rate);
   }
 
   double fabricTotalValue(Map<String, dynamic> f) {
-    final rate = (f['rate'] as num?)?.toDouble() ?? 0;
+    final rate = double.tryParse('${f['rate'] ?? 0}') ?? 0;
     return n2(fabricTotalMeters(f) * rate);
   }
 
@@ -208,9 +206,21 @@ class ProductionManagerService {
   }
 
   double jobReceivedPcs(Map<String, dynamic> j) {
+    // Support both `rc: [{"d": ..., "p": ...}]` (Production Manager HTML/JSON)
+    // and `rec: [{"date": ..., "pcs": ...}]` (App legacy)
+    final rcs = (j['rc'] as List?) ?? const [];
+    if (rcs.isNotEmpty) {
+      return n2(rcs.fold<double>(
+        0,
+        (s, r) => s + ((r is Map ? ((r['p'] ?? r['pcs']) as num?)?.toDouble() : 0) ?? 0),
+      ));
+    }
     final recs = (j['rec'] as List?) ?? const [];
     if (recs.isNotEmpty) {
-      return n2(recs.fold<double>(0, (s, r) => s + ((r is Map ? (r['pcs'] as num?)?.toDouble() : 0) ?? 0)));
+      return n2(recs.fold<double>(
+        0,
+        (s, r) => s + ((r is Map ? ((r['pcs'] ?? r['p']) as num?)?.toDouble() : 0) ?? 0),
+      ));
     }
     return (j['recPcs'] as num?)?.toDouble() ?? 0;
   }
@@ -261,14 +271,34 @@ class ProductionManagerService {
   }
 
   Map<String, dynamic> normalizeState(Map<String, dynamic> raw) {
+    // Support both `damages` (App) and `dret` (Production Manager HTML/JSON backup)
+    final rawDamages = (raw['damages'] as List?) ?? (raw['dret'] as List?) ?? const [];
+    final normalizedDamages = rawDamages.whereType<Map>().map((d) {
+      final m = Map<String, dynamic>.from(d);
+      // Normalize date/status keys so both HTML JSON & App UI work seamlessly
+      m['date'] ??= m['d'] ?? m['rd'] ?? '';
+      m['d'] ??= m['date'];
+      final st = '${m['st'] ?? m['status'] ?? ''}'.trim();
+      final isSettled = st.toLowerCase().contains('money') ||
+          st.toLowerCase().contains('replac') ||
+          st.toLowerCase().contains('settl') ||
+          m['settled'] == true;
+      m['settled'] ??= isSettled;
+      m['status'] ??= st.isNotEmpty ? st : (isSettled ? 'Settled' : 'Pending');
+      return m;
+    }).toList();
+
     return {
       'fabrics': List<dynamic>.from((raw['fabrics'] as List?) ?? const []),
       'plans': List<dynamic>.from((raw['plans'] as List?) ?? const []),
       'jobs': List<dynamic>.from((raw['jobs'] as List?) ?? const []),
       'inward': List<dynamic>.from((raw['inward'] as List?) ?? const []),
       'returns': List<dynamic>.from((raw['returns'] as List?) ?? const []),
-      'damages': List<dynamic>.from((raw['damages'] as List?) ?? const []),
-      'nextChallanNo': (raw['nextChallanNo'] as num?)?.toInt() ?? 1,
+      'damages': normalizedDamages,
+      'nextChallanNo': (raw['nextChallanNo'] as num?)?.toInt() ??
+          ((raw['chn'] as num?)?.toInt() ?? 0) + 1,
+      'nextReturnChallanNo': (raw['nextReturnChallanNo'] as num?)?.toInt() ??
+          ((raw['rcn'] as num?)?.toInt() ?? 0) + 1,
     };
   }
 }

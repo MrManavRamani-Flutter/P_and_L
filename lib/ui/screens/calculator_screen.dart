@@ -1,10 +1,15 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../../core/constants/db_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/utils/date_utils.dart';
 import '../../core/utils/money_utils.dart';
+import '../../data/database/app_database.dart';
 import '../../services/export/pdf_invoice_service.dart';
 import '../widgets/widgets.dart';
 
@@ -55,6 +60,107 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   final _mWasteCtrl = TextEditingController(text: '3');
   final _mRateCtrl = TextEditingController(text: '120');
 
+  // Tab 5: Mavtar Design Costing (Buying vs Selling)
+  final _dcDesignCtrl = TextEditingController(text: 'OM-10018');
+  final _dcPannoCtrl = TextEditingController(text: '56');
+  final _dcWspCtrl = TextEditingController(text: '700');
+  final _dcTopFabCtrl = TextEditingController(text: 'Glass Roman');
+  final _dcBotFabCtrl = TextEditingController(text: 'Glass Roman');
+  final _dcDupFabCtrl = TextEditingController(text: 'Chanderi jacquard');
+  final _dcColorsCtrl = TextEditingController(text: 'Pink, Yellow, Teal');
+  final List<({String label, TextEditingController bAvg, TextEditingController bRate, TextEditingController sAvg, TextEditingController sRate})> _dcRows = [
+    (label: 'Top Avg', bAvg: TextEditingController(text: '1.40'), bRate: TextEditingController(text: '58'), sAvg: TextEditingController(text: '1.50'), sRate: TextEditingController(text: '68')),
+    (label: 'Bottom / Plazzo', bAvg: TextEditingController(text: '1.50'), bRate: TextEditingController(text: '58'), sAvg: TextEditingController(text: '1.50'), sRate: TextEditingController(text: '68')),
+    (label: 'Dupatta', bAvg: TextEditingController(text: '2.35'), bRate: TextEditingController(text: '28'), sAvg: TextEditingController(text: '2.25'), sRate: TextEditingController(text: '32.60')),
+    (label: 'Handwork / Dup Work', bAvg: TextEditingController(text: '0'), bRate: TextEditingController(text: '0'), sAvg: TextEditingController(text: '0'), sRate: TextEditingController(text: '0')),
+    (label: 'Dying', bAvg: TextEditingController(text: '1.00'), bRate: TextEditingController(text: '14'), sAvg: TextEditingController(text: '1.00'), sRate: TextEditingController(text: '15.21')),
+    (label: 'Work', bAvg: TextEditingController(text: '1.00'), bRate: TextEditingController(text: '165'), sAvg: TextEditingController(text: '1.00'), sRate: TextEditingController(text: '185')),
+    (label: 'Stitching', bAvg: TextEditingController(text: '1.00'), bRate: TextEditingController(text: '130'), sAvg: TextEditingController(text: '1.00'), sRate: TextEditingController(text: '141.30')),
+    (label: 'Inner', bAvg: TextEditingController(text: '0.70'), bRate: TextEditingController(text: '21.50'), sAvg: TextEditingController(text: '0.70'), sRate: TextEditingController(text: '23.36')),
+    (label: 'Other / Extra', bAvg: TextEditingController(text: '1.00'), bRate: TextEditingController(text: '60'), sAvg: TextEditingController(text: '1.00'), sRate: TextEditingController(text: '60')),
+  ];
+  List<Map<String, dynamic>> _savedCostings = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedCostings();
+  }
+
+  Future<void> _loadSavedCostings() async {
+    try {
+      final db = await AppDatabase.instance.database;
+      final rows = await db.query(
+        DbConstants.tableAppSettings,
+        where: 'setting_key = ?',
+        whereArgs: ['mavtar_design_costings_v1'],
+        limit: 1,
+      );
+      if (rows.isNotEmpty && mounted) {
+        final decoded = jsonDecode(rows.first['setting_value'] as String) as List<dynamic>;
+        setState(() {
+          _savedCostings = decoded.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveCurrentCosting() async {
+    final name = _dcDesignCtrl.text.trim();
+    if (name.isEmpty) return;
+    final entry = <String, dynamic>{
+      'design': name,
+      'panno': _dcPannoCtrl.text.trim(),
+      'wsp': _dcWspCtrl.text.trim(),
+      'topFab': _dcTopFabCtrl.text.trim(),
+      'botFab': _dcBotFabCtrl.text.trim(),
+      'dupFab': _dcDupFabCtrl.text.trim(),
+      'colors': _dcColorsCtrl.text.trim(),
+      'rows': _dcRows
+          .map((r) => {
+                'bAvg': r.bAvg.text.trim(),
+                'bRate': r.bRate.text.trim(),
+                'sAvg': r.sAvg.text.trim(),
+                'sRate': r.sRate.text.trim(),
+              })
+          .toList(),
+    };
+    final next = _savedCostings.where((e) => e['design'] != name).toList()..insert(0, entry);
+    final db = await AppDatabase.instance.database;
+    await db.insert(
+      DbConstants.tableAppSettings,
+      {
+        'setting_key': 'mavtar_design_costings_v1',
+        'setting_value': jsonEncode(next),
+        'updated_at': AppDateUtils.nowIsoUtc(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    if (mounted) {
+      setState(() => _savedCostings = next);
+      AppSnackbar.success(context, 'Saved costing for "$name"!');
+    }
+  }
+
+  void _applyCostingMap(Map<String, dynamic> m) {
+    _dcDesignCtrl.text = '${m['design'] ?? ''}';
+    _dcPannoCtrl.text = '${m['panno'] ?? '56'}';
+    _dcWspCtrl.text = '${m['wsp'] ?? '700'}';
+    _dcTopFabCtrl.text = '${m['topFab'] ?? ''}';
+    _dcBotFabCtrl.text = '${m['botFab'] ?? ''}';
+    _dcDupFabCtrl.text = '${m['dupFab'] ?? ''}';
+    _dcColorsCtrl.text = '${m['colors'] ?? ''}';
+    final rows = (m['rows'] as List?) ?? const [];
+    for (var i = 0; i < _dcRows.length && i < rows.length; i++) {
+      final r = rows[i] as Map;
+      _dcRows[i].bAvg.text = '${r['bAvg'] ?? '0'}';
+      _dcRows[i].bRate.text = '${r['bRate'] ?? '0'}';
+      _dcRows[i].sAvg.text = '${r['sAvg'] ?? '0'}';
+      _dcRows[i].sRate.text = '${r['sRate'] ?? '0'}';
+    }
+    setState(() {});
+  }
+
   @override
   void dispose() {
     for (final c in [
@@ -84,6 +190,14 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
       _mPcsCtrl,
       _mWasteCtrl,
       _mRateCtrl,
+      _dcDesignCtrl,
+      _dcPannoCtrl,
+      _dcWspCtrl,
+      _dcTopFabCtrl,
+      _dcBotFabCtrl,
+      _dcDupFabCtrl,
+      _dcColorsCtrl,
+      for (final r in _dcRows) ...[r.bAvg, r.bRate, r.sAvg, r.sRate],
     ]) {
       c.dispose();
     }
@@ -199,7 +313,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Column(
         children: [
           Container(
@@ -231,6 +345,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                 Tab(icon: Icon(Icons.swap_vert_outlined, size: 18), text: 'Reverse Rate'),
                 Tab(icon: Icon(Icons.currency_rupee_outlined, size: 18), text: 'Cost & GST'),
                 Tab(icon: Icon(Icons.straighten_outlined, size: 18), text: 'Fabric Meter'),
+                Tab(icon: Icon(Icons.design_services_outlined, size: 18), text: 'Design Costing'),
               ],
             ),
           ),
@@ -241,6 +356,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                 _buildReverseRateTab(),
                 _buildCostGstTab(),
                 _buildFabricMeterTab(),
+                _buildDesignCostingTab(),
               ],
             ),
           ),
@@ -817,6 +933,248 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                 onChanged: (_) => setState(() {}),
               ),
             ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDesignCostingTab() {
+    double buyingTotal = 0;
+    double sellingTotal = 0;
+    for (final r in _dcRows) {
+      buyingTotal += _posDouble(r.bAvg) * _posDouble(r.bRate);
+      sellingTotal += _posDouble(r.sAvg) * _posDouble(r.sRate);
+    }
+    final wsp = _posDouble(_dcWspCtrl);
+    final profitBuy = wsp - buyingTotal;
+    final marginBuyPct = buyingTotal > 0 ? (profitBuy / buyingTotal) * 100 : 0.0;
+    final profitSell = wsp - sellingTotal;
+
+    const presets = <Map<String, dynamic>>[
+      {
+        'design': 'OM-10018 (Glass Roman)',
+        'panno': '56',
+        'wsp': '700',
+        'topFab': 'Glass Roman',
+        'botFab': 'Glass Roman',
+        'dupFab': 'Chanderi jacquard',
+        'colors': 'Pink, Yellow, Teal',
+        'rows': [
+          {'bAvg': '1.40', 'bRate': '58', 'sAvg': '1.50', 'sRate': '68'},
+          {'bAvg': '1.50', 'bRate': '58', 'sAvg': '1.50', 'sRate': '68'},
+          {'bAvg': '2.35', 'bRate': '28', 'sAvg': '2.25', 'sRate': '32.60'},
+          {'bAvg': '0', 'bRate': '0', 'sAvg': '0', 'sRate': '0'},
+          {'bAvg': '1.00', 'bRate': '14', 'sAvg': '1.00', 'sRate': '15.21'},
+          {'bAvg': '1.00', 'bRate': '165', 'sAvg': '1.00', 'sRate': '185'},
+          {'bAvg': '1.00', 'bRate': '130', 'sAvg': '1.00', 'sRate': '141.30'},
+          {'bAvg': '0.70', 'bRate': '21.50', 'sAvg': '0.70', 'sRate': '23.36'},
+          {'bAvg': '1.00', 'bRate': '60', 'sAvg': '1.00', 'sRate': '60'},
+        ],
+      },
+      {
+        'design': '121-A-B-C',
+        'panno': '56',
+        'wsp': '750',
+        'topFab': 'Roman',
+        'botFab': 'Roman',
+        'dupFab': 'Organza',
+        'colors': 'Multi',
+        'rows': [
+          {'bAvg': '1.75', 'bRate': '65', 'sAvg': '1.75', 'sRate': '65'},
+          {'bAvg': '1.20', 'bRate': '57', 'sAvg': '1.20', 'sRate': '57'},
+          {'bAvg': '1.00', 'bRate': '95', 'sAvg': '1.00', 'sRate': '95'},
+          {'bAvg': '0', 'bRate': '0', 'sAvg': '0', 'sRate': '0'},
+          {'bAvg': '1.00', 'bRate': '12', 'sAvg': '1.00', 'sRate': '12'},
+          {'bAvg': '1.00', 'bRate': '140', 'sAvg': '1.00', 'sRate': '140'},
+          {'bAvg': '1.00', 'bRate': '120', 'sAvg': '1.00', 'sRate': '120'},
+          {'bAvg': '2.00', 'bRate': '21', 'sAvg': '2.00', 'sRate': '21'},
+          {'bAvg': '1.00', 'bRate': '30', 'sAvg': '1.00', 'sRate': '30'},
+        ],
+      },
+      {
+        'design': 'Beads-02',
+        'panno': '56',
+        'wsp': '650',
+        'topFab': 'Roman',
+        'botFab': 'Roman',
+        'dupFab': 'Silk',
+        'colors': 'Yellow, Blue, Green, Grey',
+        'rows': [
+          {'bAvg': '1.45', 'bRate': '66', 'sAvg': '1.80', 'sRate': '60'},
+          {'bAvg': '1.20', 'bRate': '66', 'sAvg': '1.20', 'sRate': '60'},
+          {'bAvg': '1.00', 'bRate': '42', 'sAvg': '1.10', 'sRate': '60'},
+          {'bAvg': '0', 'bRate': '0', 'sAvg': '1.00', 'sRate': '40'},
+          {'bAvg': '1.00', 'bRate': '14', 'sAvg': '1.00', 'sRate': '0'},
+          {'bAvg': '1.00', 'bRate': '80', 'sAvg': '1.00', 'sRate': '95'},
+          {'bAvg': '1.00', 'bRate': '130', 'sAvg': '1.00', 'sRate': '130'},
+          {'bAvg': '1.42', 'bRate': '21', 'sAvg': '1.42', 'sRate': '21'},
+          {'bAvg': '1.00', 'bRate': '20', 'sAvg': '1.00', 'sRate': '20'},
+        ],
+      },
+    ];
+
+    return AppPageContainer(
+      title: 'Mavtar Design-Wise Costing (Buying vs Selling)',
+      subtitle: 'AVG × Rate breakdown matching Mavtar Costing Sheet — save & compare designs',
+      maxWidth: 1400,
+      actions: [
+        AppSecondaryButton(
+          label: 'Copy Summary',
+          icon: Icons.copy_outlined,
+          onPressed: () => _copyText(
+            'Design Costing',
+            '${_dcDesignCtrl.text} | Buying: ₹${buyingTotal.toStringAsFixed(2)} | '
+            'Selling Cost: ₹${sellingTotal.toStringAsFixed(2)} | WSP: ₹${wsp.toStringAsFixed(0)} | '
+            'Margin: ₹${profitBuy.toStringAsFixed(2)} (${marginBuyPct.toStringAsFixed(1)}%)',
+          ),
+        ),
+        AppPrimaryButton(
+          label: 'Save Design',
+          icon: Icons.save_outlined,
+          onPressed: _saveCurrentCosting,
+        ),
+      ],
+      children: [
+        ResponsiveGrid(
+          minItemWidth: 200,
+          maxColumns: 4,
+          children: [
+            SummaryCard(
+              title: 'BUYING Total',
+              value: '₹${buyingTotal.toStringAsFixed(2)}',
+              subtitle: _dcDesignCtrl.text,
+              accentColor: AppColors.profit,
+              icon: Icons.shopping_cart_outlined,
+            ),
+            SummaryCard(
+              title: 'SELLING Cost Total',
+              value: '₹${sellingTotal.toStringAsFixed(2)}',
+              subtitle: 'Quoted / Selling sheet',
+              accentColor: AppColors.loss,
+              icon: Icons.sell_outlined,
+            ),
+            SummaryCard(
+              title: 'WSP (Wholesale)',
+              value: '₹${wsp.toStringAsFixed(0)}',
+              subtitle: 'Diff vs Selling: ₹${profitSell.toStringAsFixed(2)}',
+              accentColor: AppColors.info,
+              icon: Icons.currency_rupee_outlined,
+            ),
+            SummaryCard(
+              title: 'Net Margin (vs Buying)',
+              value: '₹${profitBuy.toStringAsFixed(2)}',
+              subtitle: '${marginBuyPct.toStringAsFixed(1)}% markup',
+              accentColor: profitBuy >= 0 ? AppColors.profit : AppColors.loss,
+              icon: Icons.trending_up_outlined,
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Text('Mavtar Presets:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+            ...presets.map(
+              (p) => ActionChip(
+                label: Text('${p['design']}'),
+                onPressed: () => _applyCostingMap(p),
+              ),
+            ),
+            if (_savedCostings.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              const Text('Saved:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+              ..._savedCostings.map(
+                (s) => ActionChip(
+                  avatar: const Icon(Icons.bookmark_outline, size: 15),
+                  label: Text('${s['design']}'),
+                  onPressed: () => _applyCostingMap(s),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        AppSectionCard(
+          title: 'Design Details & Fabrics',
+          icon: Icons.info_outline,
+          child: ResponsiveGrid(
+            minItemWidth: 180,
+            maxColumns: 4,
+            children: [
+              AppTextField(label: 'Design No.', controller: _dcDesignCtrl, onChanged: (_) => setState(() {})),
+              AppTextField(label: 'Panno', controller: _dcPannoCtrl),
+              AppTextField(label: 'WSP (₹)', controller: _dcWspCtrl, keyboardType: TextInputType.number, onChanged: (_) => setState(() {})),
+              AppTextField(label: 'Colors', controller: _dcColorsCtrl),
+              AppTextField(label: 'Top Fabric', controller: _dcTopFabCtrl),
+              AppTextField(label: 'Bottom Fabric', controller: _dcBotFabCtrl),
+              AppTextField(label: 'Dupatta Fabric', controller: _dcDupFabCtrl),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        AppSectionCard(
+          title: 'Item-Wise Costing Breakdown (Buying vs Selling)',
+          icon: Icons.table_chart_outlined,
+          child: AppDataTable(
+            columnSpacing: 12,
+            horizontalMargin: 10,
+            columns: const [
+              'Item',
+              'Buy Avg',
+              'Buy Rate',
+              'Buy Total',
+              'Sell Avg',
+              'Sell Rate',
+              'Sell Total',
+            ],
+            rows: _dcRows.map((r) {
+              final bt = _posDouble(r.bAvg) * _posDouble(r.bRate);
+              final st = _posDouble(r.sAvg) * _posDouble(r.sRate);
+              return [
+                Text(r.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+                SizedBox(
+                  width: 78,
+                  child: TextField(
+                    controller: r.bAvg,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                SizedBox(
+                  width: 82,
+                  child: TextField(
+                    controller: r.bRate,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                Text('₹${bt.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                SizedBox(
+                  width: 78,
+                  child: TextField(
+                    controller: r.sAvg,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                SizedBox(
+                  width: 82,
+                  child: TextField(
+                    controller: r.sRate,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                Text('₹${st.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              ];
+            }).toList(),
           ),
         ),
       ],

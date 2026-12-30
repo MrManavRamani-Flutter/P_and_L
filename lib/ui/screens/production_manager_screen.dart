@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/utils/date_utils.dart';
-import '../../services/export/pdf_challan_service.dart';
+import '../../services/export/pdf_production_reports_service.dart';
 import '../../services/production/production_manager_service.dart';
 import '../widgets/widgets.dart';
 import 'checking_press_tab.dart';
@@ -32,11 +32,13 @@ class ProductionManagerScreen extends StatefulWidget {
 
 class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
   static const List<String> _stages = [
-    'Cutting',
     'Embroidery',
-    'Silai',
-    'Checking',
+    'Dyeing',
+    'Stitching',
     'Press',
+    'Checking',
+    'Cutting',
+    'Silai',
     'Job Work',
   ];
   static const List<String> _parts = [
@@ -90,19 +92,36 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
   }
 
   String _fabricName(dynamic id) {
-    if (id == null) return '—';
+    if (id == null || '$id'.isEmpty) return '—';
+    final target = '$id';
     for (final f in _list('fabrics')) {
-      if (f['id'] == id) return '${f['name'] ?? 'Fabric'}';
+      if ('${f['id']}' == target) return '${f['name'] ?? 'Fabric'}';
     }
     return '—';
   }
 
   Map<String, dynamic>? _findFabric(dynamic id) {
-    if (id == null) return null;
+    if (id == null || '$id'.isEmpty) return null;
+    final target = '$id';
     for (final f in _list('fabrics')) {
-      if (f['id'] == id) return f;
+      if ('${f['id']}' == target) return f;
     }
     return null;
+  }
+
+  Future<void> _saveReportPdf(
+    Future<Uint8List> Function() buildBytes,
+    String fileName,
+  ) async {
+    try {
+      final bytes = await buildBytes();
+      final saved = await PdfProductionReportsService.instance.savePdfBytes(bytes, fileName);
+      if (saved != null && mounted) {
+        AppSnackbar.success(context, 'Saved PDF: $saved');
+      }
+    } catch (e) {
+      if (mounted) AppSnackbar.error(context, 'PDF failed: $e');
+    }
   }
 
   Future<bool> _confirmDelete(String title, String message) async {
@@ -1293,6 +1312,38 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                           icon: Icons.assignment_return_outlined,
                           onPressed: () => _openDamageDialog(),
                         ),
+                        AppSecondaryButton(
+                          label: 'Fabric Report PDF',
+                          icon: Icons.picture_as_pdf_outlined,
+                          onPressed: () => _saveReportPdf(
+                            () => PdfProductionReportsService.instance.buildFabricReportPdf(_state),
+                            'Fabric-Report.pdf',
+                          ),
+                        ),
+                        AppSecondaryButton(
+                          label: 'At Warehouse PDF',
+                          icon: Icons.warehouse_outlined,
+                          onPressed: () => _saveReportPdf(
+                            () => PdfProductionReportsService.instance.buildAtWarehouseReportPdf(_state),
+                            'At-Warehouse-Report.pdf',
+                          ),
+                        ),
+                        AppSecondaryButton(
+                          label: 'Short & Pending PDF',
+                          icon: Icons.pending_actions_outlined,
+                          onPressed: () => _saveReportPdf(
+                            () => PdfProductionReportsService.instance.buildShortAndFabricPendingPdf(_state),
+                            'Short-and-Fabric-Pending.pdf',
+                          ),
+                        ),
+                        AppSecondaryButton(
+                          label: 'Fabric Return PDF',
+                          icon: Icons.assignment_return_outlined,
+                          onPressed: () => _saveReportPdf(
+                            () => PdfProductionReportsService.instance.buildFabricReturnReportPdf(_state),
+                            'Fabric-Return-Report.pdf',
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: AppSpacing.lg),
@@ -1502,8 +1553,32 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 AppSecondaryButton(
-                                  label: 'Give Work →',
+                                  label: 'Give Work',
                                   onPressed: () => _openJobWorkDialog(presetPlanNo: (p['no'] as num?)?.toInt()),
+                                ),
+                                const SizedBox(width: 4),
+                                AppSecondaryButton(
+                                  label: 'Plan PDF',
+                                  onPressed: () => _saveReportPdf(
+                                    () => PdfProductionReportsService.instance.buildProductionPlanPdf(_state, p),
+                                    'Production-${p['no']}.pdf',
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                AppSecondaryButton(
+                                  label: 'Job work PDF',
+                                  onPressed: () => _saveReportPdf(
+                                    () => PdfProductionReportsService.instance.buildProgramReportPdf(_state, p, isFinal: false),
+                                    'JobWork-Program-${p['no']}.pdf',
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                AppPrimaryButton(
+                                  label: 'Final report PDF',
+                                  onPressed: () => _saveReportPdf(
+                                    () => PdfProductionReportsService.instance.buildProgramReportPdf(_state, p, isFinal: true),
+                                    'Final-Report-Program-${p['no']}.pdf',
+                                  ),
                                 ),
                                 IconButton(
                                   tooltip: 'Edit Plan',
@@ -1587,7 +1662,7 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                             Text((j['plan'] == null || j['plan'] == 0) ? '—' : '#${j['plan']}'),
                             Text('${j['stage']}'),
                             Text('${j['part']}'),
-                            Text('${j['party']}'),
+                            Text('${j['vendor'] ?? j['party'] ?? '—'}'),
                             Text('${j['date']}'),
                             Text('${_svc.daysSince(j['date'] as String?)}d'),
                             Text('${j['pcs']}'),
@@ -1609,29 +1684,20 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                                     onPressed: () => _receiveJobPcsDialog(i),
                                   ),
                                 IconButton(
-                                  tooltip: 'Print / Save PDF Challan',
+                                  tooltip: 'Challan PDF',
                                   icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                                  onPressed: () async {
-                                    final saved = await PdfChallanService.instance.generateAndSaveChallan(
-                                      stageTitle: '${j['stage']} CHALLAN'.toUpperCase(),
-                                      challanNo: '${j['ch']}',
-                                      partyName: '${j['party']}',
-                                      issueDate: '${j['date']}',
-                                      notes: '${j['note'] ?? ''}',
-                                      items: [
-                                        ChallanPdfItem(
-                                          sku: '${j['part']}',
-                                          detail: j['plan'] == 0 ? '${j['stage']}' : 'Plan #${j['plan']} • ${j['stage']}',
-                                          givenQty: ((j['pcs'] as num?)?.round()) ?? 0,
-                                          receivedQty: recd.round(),
-                                          pendingQty: pend.round(),
-                                        ),
-                                      ],
-                                    );
-                                    if (saved != null && mounted) {
-                                      AppSnackbar.success(context, 'Saved PDF: $saved');
-                                    }
-                                  },
+                                  onPressed: () => _saveReportPdf(
+                                    () => PdfProductionReportsService.instance.buildJobWorkChallanPdf(_state, j),
+                                    'Challan-${j['ch']}.pdf',
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Challan Final Report PDF',
+                                  icon: const Icon(Icons.summarize_outlined, size: 18),
+                                  onPressed: () => _saveReportPdf(
+                                    () => PdfProductionReportsService.instance.buildChallanFinalReportPdf(_state, j),
+                                    'Challan-Report-${j['ch']}.pdf',
+                                  ),
                                 ),
                                 IconButton(
                                   tooltip: 'Edit Challan',
@@ -1749,6 +1815,14 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                IconButton(
+                                  tooltip: 'Return Challan PDF',
+                                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                                  onPressed: () => _saveReportPdf(
+                                    () => PdfProductionReportsService.instance.buildFabricReturnChallanPdf(_state, d),
+                                    'Fabric-Return-Challan-${d['cn'] ?? i + 1}.pdf',
+                                  ),
+                                ),
                                 IconButton(
                                   tooltip: 'Edit Entry',
                                   icon: const Icon(Icons.edit_outlined, size: 18),

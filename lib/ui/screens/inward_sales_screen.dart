@@ -38,6 +38,7 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
   final _skuFocusNode = FocusNode();
 
   String _mode = 'fresh_inward'; // 'fresh_inward' | 'return_inward' | 'portal_sale'
+  String _listTab = 'outward'; // 'inward' | 'outward' | 'date_wise'
   String _channel = InventoryFormulas.salesChannels.first;
   String _channelFilter = 'All';
   String _movementFilter = 'All'; // 'All' | 'fresh_inward' | 'return_inward'
@@ -69,8 +70,8 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
   }
 
   Future<void> _load() async {
-    final movs = await _repo.getRecentMovements(limit: 1000);
-    final sales = await _repo.getRecentSales(limit: 1000);
+    final movs = await _repo.getRecentMovements(limit: 5000);
+    final sales = await _repo.getRecentSales(limit: null);
     final skus = await _repo.getAllActiveSkuCodes();
     if (!mounted) return;
     setState(() {
@@ -487,7 +488,31 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
         : _movements.where((m) => m.movementType == _movementFilter).toList();
     final visibleSales = _channelFilter == 'All'
         ? _sales
-        : _sales.where((s) => s.channel == _channelFilter).toList();
+        : _sales
+            .where((s) => s.channel.trim().toLowerCase() == _channelFilter.trim().toLowerCase())
+            .toList();
+
+    // Date-wise Outward Sales totals (newest date first)
+    final dateMap = <String, ({int totalQty, int entries, Map<String, int> channels})>{};
+    for (final s in visibleSales) {
+      final cur = dateMap[s.saleDate];
+      if (cur == null) {
+        dateMap[s.saleDate] = (
+          totalQty: s.qty,
+          entries: 1,
+          channels: <String, int>{s.channel: s.qty},
+        );
+      } else {
+        cur.channels[s.channel] = (cur.channels[s.channel] ?? 0) + s.qty;
+        dateMap[s.saleDate] = (
+          totalQty: cur.totalQty + s.qty,
+          entries: cur.entries + 1,
+          channels: cur.channels,
+        );
+      }
+    }
+    final dateWiseRows = dateMap.entries.toList()..sort((a, b) => b.key.compareTo(a.key));
+    final totalOutwardPcs = visibleSales.fold<int>(0, (sum, s) => sum + s.qty);
 
     final entryCard = AppSectionCard(
       title: 'Quick Entry & QR Scan-to-Inward / Outward',
@@ -508,7 +533,10 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
                   DropdownMenuItem(value: 'return_inward', child: Text('Return Inward (QR Scan)')),
                   DropdownMenuItem(value: 'portal_sale', child: Text('Outward — Portal Sale (QR Scan)')),
                 ],
-                onChanged: (v) => setState(() => _mode = v ?? 'fresh_inward'),
+                onChanged: (v) => setState(() {
+                  _mode = v ?? 'fresh_inward';
+                  _listTab = _mode == 'portal_sale' ? 'outward' : 'inward';
+                }),
               ),
               AppTextField(
                 controller: _skuCtrl,
@@ -662,15 +690,48 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
           _buildQrPreviewCard(),
         ],
         const SizedBox(height: AppSpacing.lg),
-        if (_mode == 'portal_sale')
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SegmentedButton<String>(
+              segments: [
+                ButtonSegment(
+                  value: 'outward',
+                  icon: const Icon(Icons.shopping_bag_outlined, size: 16),
+                  label: Text('Outward Sales (${visibleSales.length})'),
+                ),
+                ButtonSegment(
+                  value: 'date_wise',
+                  icon: const Icon(Icons.calendar_view_day_outlined, size: 16),
+                  label: Text('Date-Wise Totals (${dateWiseRows.length})'),
+                ),
+                ButtonSegment(
+                  value: 'inward',
+                  icon: const Icon(Icons.move_to_inbox_outlined, size: 16),
+                  label: Text('Inward (${visibleMovements.length})'),
+                ),
+              ],
+              selected: {_listTab},
+              onSelectionChanged: (sel) => setState(() => _listTab = sel.first),
+            ),
+            AppStatusBadge(
+              label: 'Outward Total: $totalOutwardPcs pcs',
+              tone: AppStatusTone.info,
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        if (_listTab == 'outward')
           AppSectionCard(
-            title: 'Outward Portal Sales (${visibleSales.length})',
+            title: 'Outward Portal Sales (${visibleSales.length} entries • $totalOutwardPcs pcs)',
             icon: Icons.shopping_bag_outlined,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
-                  width: 220,
+                  width: 240,
                   child: AppDropdownField<String>(
                     label: 'Filter by Sales Channel',
                     value: _channelFilter,
@@ -719,6 +780,56 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
                               ),
                             ])
                         .toList(),
+                  ),
+              ],
+            ),
+          )
+        else if (_listTab == 'date_wise')
+          AppSectionCard(
+            title: 'Date-Wise Outward Sales Totals (${dateWiseRows.length} days • $totalOutwardPcs pcs)',
+            icon: Icons.calendar_view_day_outlined,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 240,
+                  child: AppDropdownField<String>(
+                    label: 'Filter by Sales Channel',
+                    value: _channelFilter,
+                    items: [
+                      const DropdownMenuItem(value: 'All', child: Text('All 12 Channels')),
+                      ...InventoryFormulas.salesChannels.map(
+                        (c) => DropdownMenuItem(value: c, child: Text(c)),
+                      ),
+                    ],
+                    onChanged: (v) => setState(() => _channelFilter = v ?? 'All'),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                if (dateWiseRows.isEmpty)
+                  const AppEmptyState(
+                    icon: Icons.calendar_today_outlined,
+                    title: 'No Date-Wise Sales Data',
+                    message: 'Import Excel or record outward portal sales to see date-wise totals.',
+                  )
+                else
+                  AppDataTable(
+                    columnSpacing: 16,
+                    horizontalMargin: 12,
+                    columns: const ['Date', 'Total Qty (pcs)', 'Entries', 'Top Channel', 'Channel Breakdown'],
+                    rows: dateWiseRows.map((e) {
+                      final sortedCh = e.value.channels.entries.toList()
+                        ..sort((a, b) => b.value.compareTo(a.value));
+                      final topCh = sortedCh.isNotEmpty ? '${sortedCh.first.key} (${sortedCh.first.value})' : '—';
+                      final breakdown = sortedCh.take(4).map((c) => '${c.key}: ${c.value}').join('  •  ');
+                      return [
+                        Text(e.key, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        AppStatusBadge(label: '${e.value.totalQty} pcs', tone: AppStatusTone.info),
+                        Text('${e.value.entries}'),
+                        Text(topCh, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        Text(breakdown, style: const TextStyle(fontSize: 12)),
+                      ];
+                    }).toList(),
                   ),
               ],
             ),
