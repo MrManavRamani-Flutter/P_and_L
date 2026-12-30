@@ -35,23 +35,28 @@ class MoneyUtils {
     int discountPaise = 0,
     int rejectionPaise = 0,
   }) {
-    final double finalStitch = totalStitch / 1000.0;
+    final safeStitch = totalStitch < 0 ? 0 : totalStitch;
+    final safeRate = ratePaise < 0 ? 0 : ratePaise;
+    final safeHeads = heads < 0 ? 0 : heads;
+    final safeDiscount = discountPaise < 0 ? 0 : discountPaise;
+    final safeRejection = rejectionPaise < 0 ? 0 : rejectionPaise;
+
+    final double finalStitch = safeStitch / 1000.0;
     // (totalStitch * ratePaise) / 1000, rounded to nearest paise
-    final int amountPerHeadPaise =
-        ((totalStitch * ratePaise) + (ratePaise >= 0 ? 500 : -500)) ~/ 1000;
-    final int finalAmountPaise = amountPerHeadPaise * heads;
+    final int amountPerHeadPaise = ((safeStitch * safeRate) + 500) ~/ 1000;
+    final int finalAmountPaise = amountPerHeadPaise * safeHeads;
     final int adjustedRevenuePaise =
-        finalAmountPaise - discountPaise - rejectionPaise;
+        finalAmountPaise - safeDiscount - safeRejection;
 
     return ProductionCalculationResult(
-      totalStitch: totalStitch,
+      totalStitch: safeStitch,
       finalStitch: finalStitch,
-      ratePaise: ratePaise,
-      heads: heads,
+      ratePaise: safeRate,
+      heads: safeHeads,
       amountPerHeadPaise: amountPerHeadPaise,
       finalAmountPaise: finalAmountPaise,
-      discountPaise: discountPaise,
-      rejectionPaise: rejectionPaise,
+      discountPaise: safeDiscount,
+      rejectionPaise: safeRejection,
       adjustedRevenuePaise: adjustedRevenuePaise,
     );
   }

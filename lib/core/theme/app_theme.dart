@@ -154,7 +154,7 @@ class AppTheme {
       tabBarTheme: TabBarThemeData(
         labelColor: isDark ? Colors.white : primary,
         unselectedLabelColor: textSecondary,
-        indicatorColor: primary,
+        indicatorColor: isDark ? const Color(0xFF60A5FA) : primary,
         indicatorSize: TabBarIndicatorSize.tab,
       ),
       dialogTheme: DialogThemeData(

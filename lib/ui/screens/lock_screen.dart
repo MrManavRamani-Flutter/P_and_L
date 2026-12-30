@@ -101,18 +101,31 @@ class _LockScreenState extends State<LockScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: AppSectionCard(
-              title: _forgotMode ? 'Forgot PIN / Recovery' : 'App Lock — Login',
-              subtitle: AppBrandingService.instance.currentAppName,
-              icon: _forgotMode ? Icons.help_outline : Icons.lock_outline,
-              child: _forgotMode ? _buildForgotBody() : _buildLoginBody(),
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: isDark
+                ? const [Color(0xFF0B1120), Color(0xFF0F172A), Color(0xFF172554)]
+                : const [Color(0xFFF1F5F9), Color(0xFFE2E8F0), Color(0xFFDBEAFE)],
+          ),
+        ),
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: AppSectionCard(
+                title: _forgotMode ? 'Forgot PIN / Recovery' : 'App Lock — Login',
+                subtitle: AppBrandingService.instance.currentAppName,
+                icon: _forgotMode ? Icons.help_outline : Icons.lock_outline,
+                child: _forgotMode ? _buildForgotBody() : _buildLoginBody(),
+              ),
             ),
           ),
         ),
@@ -217,6 +230,8 @@ class _LockScreenState extends State<LockScreen> {
             label: 'Your Answer',
             hint: 'Type exact answer saved in Settings',
             prefixIcon: Icons.question_answer_outlined,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _verifyAnswer(),
           ),
           const SizedBox(height: AppSpacing.md),
           AppPrimaryButton(
