@@ -172,7 +172,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           onPressed: _importing ? null : _importExcel,
         ),
         AppPrimaryButton(
-          label: '+ New Design',
+          label: 'New Design',
           icon: Icons.add,
           onPressed: () => _openDetail(null),
         ),
@@ -253,7 +253,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                       onPressed: _importing ? null : _importExcel,
                     ),
                     AppSecondaryButton(
-                      label: '+ Add Design Manually',
+                      label: 'Add Design Manually',
                       icon: Icons.add,
                       onPressed: () => _openDetail(null),
                     ),

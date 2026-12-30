@@ -281,7 +281,7 @@ class _SilaiScreenState extends State<SilaiScreen> {
         ),
         actions: [
           AppSecondaryButton(
-            label: '+ Add New Lot',
+            label: 'Add New Lot',
             icon: Icons.add,
             onPressed: () {
               Navigator.of(ctx).pop();
