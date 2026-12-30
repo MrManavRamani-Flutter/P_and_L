@@ -87,7 +87,76 @@ class MergeEngine {
       await downloaded.delete();
     }
 
+    // Single-device reinstall fallback: if local DB is still empty and no DeviceSync
+    // snapshots were found, merge from the newest Daily/Weekly/Monthly Drive archive.
+    if (localCount == 0 && inserted == 0 && updated == 0) {
+      final archives = await GoogleDriveService.instance.listPeriodSnapshots();
+      if (archives.isNotEmpty) {
+        final newestArchive = archives.first;
+        final localPath = p.join(tempDir.path, newestArchive.name);
+        final downloaded = await GoogleDriveService.instance.downloadFile(
+          driveFileId: newestArchive.id,
+          destinationPath: localPath,
+        );
+        if (await AppDatabase.instance.verifyIntegrity(downloaded.path)) {
+          final result = await mergeExternalDbIntoLive(downloaded.path);
+          inserted += result.inserted;
+          updated += result.updated;
+          conflicts += result.conflicts;
+        }
+        if (await downloaded.exists()) await downloaded.delete();
+      }
+    }
+
     return MergeSummary(inserted: inserted, updated: updated, conflicts: conflicts);
+  }
+
+  /// Lists saved multi-device conflict logs (newest first).
+  Future<List<Map<String, Object?>>> listConflictLogs({int limit = 30}) async {
+    final db = await AppDatabase.instance.database;
+    try {
+      return await db.query(
+        DbConstants.tableConflictLogs,
+        orderBy: 'detected_at DESC',
+        limit: limit,
+      );
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Restores the overwritten `loser_payload_json` from a conflict log back into live DB
+  /// with a fresh `updated_at` timestamp, and removes that resolved conflict entry.
+  Future<void> recoverConflictVersion(String conflictUuid) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      DbConstants.tableConflictLogs,
+      where: 'conflict_uuid = ?',
+      whereArgs: [conflictUuid],
+      limit: 1,
+    );
+    if (rows.isEmpty) throw StateError('Conflict record not found.');
+    final row = rows.first;
+    final table = row['table_name'] as String;
+    final payload = Map<String, Object?>.from(
+      jsonDecode(row['loser_payload_json'] as String) as Map<String, dynamic>,
+    );
+    final cols = await DatabaseMigrations.getTableColumns(db, table);
+    final cleanPayload = <String, Object?>{
+      for (final e in payload.entries)
+        if (cols.contains(e.key)) e.key: e.value,
+    };
+    if (cols.contains('updated_at')) {
+      cleanPayload['updated_at'] = AppDateUtils.nowIsoUtc();
+    }
+    await db.transaction((txn) async {
+      await txn.insert(table, cleanPayload, conflictAlgorithm: ConflictAlgorithm.replace);
+      await txn.delete(
+        DbConstants.tableConflictLogs,
+        where: 'conflict_uuid = ?',
+        whereArgs: [conflictUuid],
+      );
+    });
   }
 
   /// Lightweight READ-ONLY check: returns ALL remote `.db` backups uploaded

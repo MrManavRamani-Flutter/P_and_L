@@ -5,18 +5,96 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../services/backup/auto_backup_scheduler.dart';
 import '../../services/backup/merge_engine.dart';
+import '../../services/backup/restore_service.dart';
+import '../../services/drive/google_drive_service.dart';
 import '../widgets/widgets.dart';
 
-/// Clean, full-screen Backup Status & Notifications Center
-/// (replaces the cramped dark-on-dark dialog so every action & log is crisp
-/// in BOTH Light Mode and Dark Mode!).
-class BackupNotificationsScreen extends StatelessWidget {
+/// Clean, full-screen Backup Status, Guided Sync, Point-in-Time Rollback &
+/// Conflict Recovery Center.
+class BackupNotificationsScreen extends StatefulWidget {
   final VoidCallback onOpenBackupSettings;
 
   const BackupNotificationsScreen({
     super.key,
     required this.onOpenBackupSettings,
   });
+
+  @override
+  State<BackupNotificationsScreen> createState() => _BackupNotificationsScreenState();
+}
+
+class _BackupNotificationsScreenState extends State<BackupNotificationsScreen> {
+  List<DriveSnapshotEntry> _snapshots = const [];
+  bool _loadingSnapshots = false;
+  bool _snapshotsLoadedOnce = false;
+  List<Map<String, Object?>> _conflicts = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadConflicts();
+  }
+
+  Future<void> _loadConflicts() async {
+    final rows = await MergeEngine.instance.listConflictLogs();
+    if (mounted) setState(() => _conflicts = rows);
+  }
+
+  Future<void> _loadSnapshots() async {
+    setState(() => _loadingSnapshots = true);
+    try {
+      final list = await GoogleDriveService.instance.listPeriodSnapshots();
+      if (mounted) {
+        setState(() {
+          _snapshots = list;
+          _snapshotsLoadedOnce = true;
+        });
+      }
+    } catch (e) {
+      if (mounted) AppSnackbar.error(context, 'Could not load Drive snapshots: $e');
+    } finally {
+      if (mounted) setState(() => _loadingSnapshots = false);
+    }
+  }
+
+  Future<void> _confirmAndRollback(DriveSnapshotEntry snap) async {
+    final ok = await AppConfirmDialog.show(
+      context,
+      title: 'Rollback to ${snap.name}?',
+      message:
+          'Aapka live database "${snap.name}" (${snap.tier}) par restore ho jayega. '
+          'Pehle automatic safety backup (pre_restore) local disk par save hoga.',
+      confirmLabel: 'Yes, Rollback',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    try {
+      await RestoreService.instance.restoreFromDriveFile(
+        driveFileId: snap.id,
+        fileName: snap.name,
+      );
+      await AutoBackupScheduler.instance.refreshStatus();
+      await _loadConflicts();
+      if (mounted) {
+        AppSnackbar.success(context, 'Restored successfully from ${snap.name}!');
+      }
+    } catch (e) {
+      if (mounted) AppSnackbar.error(context, 'Rollback failed: $e');
+    }
+  }
+
+  Future<void> _recoverConflict(String conflictUuid, String table) async {
+    try {
+      await MergeEngine.instance.recoverConflictVersion(conflictUuid);
+      await AutoBackupScheduler.instance.refreshLocalChangeCount();
+      await _loadConflicts();
+      if (mounted) {
+        AppSnackbar.success(context, 'Old version recovered into "$table"!');
+      }
+    } catch (e) {
+      if (mounted) AppSnackbar.error(context, 'Conflict recovery failed: $e');
+    }
+  }
 
   String _formatIso(String? iso) {
     if (iso == null || iso.isEmpty) return 'Never backed up yet';
@@ -31,7 +109,7 @@ class BackupNotificationsScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Backup Status & Notifications'),
+        title: const Text('Backup Status & Recovery'),
         actions: [
           IconButton(
             tooltip: 'Refresh Status',
@@ -39,13 +117,14 @@ class BackupNotificationsScreen extends StatelessWidget {
             onPressed: () async {
               await sched.refreshStatus();
               await sched.checkForRemoteBackups(force: true);
+              await _loadConflicts();
             },
           ),
         ],
       ),
       body: AppPageContainer(
-        title: 'Backup Center',
-        subtitle: 'Live Google Drive status, schedule & recent backup/sync notifications',
+        title: 'Backup & Recovery Center',
+        subtitle: 'Live Google Drive counts, guided Sync order, Point-in-Time Rollback & Conflict Logs',
         maxWidth: 1000,
         actions: [
           AppSecondaryButton(
@@ -53,7 +132,7 @@ class BackupNotificationsScreen extends StatelessWidget {
             icon: Icons.settings_outlined,
             onPressed: () {
               Navigator.of(context).pop();
-              onOpenBackupSettings();
+              widget.onOpenBackupSettings();
             },
           ),
           ValueListenableBuilder<bool>(
@@ -92,7 +171,11 @@ class BackupNotificationsScreen extends StatelessWidget {
                 valueListenable: sched.lastBackupAtNotifier,
                 builder: (_, lastAt, __) => SummaryCard(
                   title: 'Last Backup',
-                  value: lastAt == null ? 'Never' : DateFormat('dd MMM').format(DateTime.tryParse(lastAt)?.toLocal() ?? DateTime.now()),
+                  value: lastAt == null
+                      ? 'Never'
+                      : DateFormat('dd MMM').format(
+                          DateTime.tryParse(lastAt)?.toLocal() ?? DateTime.now(),
+                        ),
                   subtitle: _formatIso(lastAt),
                   accentColor: AppColors.info,
                   icon: Icons.history_outlined,
@@ -119,7 +202,9 @@ class BackupNotificationsScreen extends StatelessWidget {
                       ? '$restoreCount device update(s) on Drive'
                       : 'No remote updates waiting',
                   accentColor: restoreCount > 0 ? AppColors.info : AppColors.profit,
-                  icon: restoreCount > 0 ? Icons.cloud_download_outlined : Icons.check_circle_outline,
+                  icon: restoreCount > 0
+                      ? Icons.cloud_download_outlined
+                      : Icons.check_circle_outline,
                 ),
               ),
             ],
@@ -131,10 +216,10 @@ class BackupNotificationsScreen extends StatelessWidget {
               if (!connected) {
                 return Padding(
                   padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-                  child: AppInfoBanner(
+                  child: const AppInfoBanner(
                     title: 'Google Drive Connected Nahi Hai',
                     message:
-                        'Direct Backup aur Restore buttons tabhi dikhenge jab Google Drive connected ho. Settings → Drive se connect karein.',
+                        'Direct Backup, Restore, aur Point-in-Time Rollback buttons tabhi dikhenge jab Google Drive connected ho. Settings → Drive se connect karein.',
                     tone: AppStatusTone.warning,
                     icon: Icons.cloud_off_outlined,
                   ),
@@ -211,6 +296,7 @@ class BackupNotificationsScreen extends StatelessWidget {
                                           : () async {
                                               try {
                                                 final msg = await sched.restoreFromDriveNow();
+                                                await _loadConflicts();
                                                 if (ctx.mounted) AppSnackbar.success(ctx, msg);
                                               } catch (e) {
                                                 if (ctx.mounted) {
@@ -279,6 +365,7 @@ class BackupNotificationsScreen extends StatelessWidget {
                                                 final msg = await sched.syncAllNow(
                                                   reason: 'Guided Step 1->2 Sync',
                                                 );
+                                                await _loadConflicts();
                                                 if (ctx.mounted) AppSnackbar.success(ctx, msg);
                                               } catch (e) {
                                                 if (ctx.mounted) {
@@ -299,6 +386,146 @@ class BackupNotificationsScreen extends StatelessWidget {
               );
             },
           ),
+          ValueListenableBuilder<bool>(
+            valueListenable: sched.connectedNotifier,
+            builder: (ctx, connected, _) {
+              if (!connected) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+                child: AppSectionCard(
+                  title: 'Point-in-Time Snapshot Rollback (Drive Archives)',
+                  subtitle: 'Kisi bhi purani Daily / Weekly / Monthly / Yearly snapshot par rollback karein (auto pre_restore safety backup ke saath)',
+                  icon: Icons.restore_page_outlined,
+                  actions: [
+                    AppSecondaryButton(
+                      label: _loadingSnapshots
+                          ? 'Loading...'
+                          : (_snapshotsLoadedOnce ? 'Refresh List' : 'Load Snapshots'),
+                      icon: Icons.cloud_sync_outlined,
+                      onPressed: _loadingSnapshots ? null : _loadSnapshots,
+                    ),
+                  ],
+                  child: !_snapshotsLoadedOnce
+                      ? Text(
+                          'Purani snapshots dekhne ke liye "Load Snapshots" par click karein.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                          ),
+                        )
+                      : _snapshots.isEmpty
+                          ? const AppEmptyState(
+                              icon: Icons.folder_off_outlined,
+                              title: 'No Drive Snapshots Found',
+                              message: 'Pehla backup upload hone ke baad yahan Daily/Weekly/Monthly snapshots dikhengi.',
+                            )
+                          : Column(
+                              children: _snapshots.take(15).toList().asMap().entries.map((e) {
+                                final s = e.value;
+                                final kb = (s.sizeBytes / 1024).toStringAsFixed(0);
+                                final mod = s.modifiedTime != null
+                                    ? DateFormat('dd MMM yyyy, hh:mm a').format(s.modifiedTime!)
+                                    : 'Unknown time';
+                                return Column(
+                                  children: [
+                                    if (e.key > 0) const Divider(height: 12),
+                                    Row(
+                                      children: [
+                                        AppStatusBadge(
+                                          label: s.tier,
+                                          tone: AppStatusTone.info,
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                s.name,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w600,
+                                                  fontSize: 13,
+                                                ),
+                                              ),
+                                              Text(
+                                                '$mod • ${kb} KB',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        AppSecondaryButton(
+                                          label: 'Rollback',
+                                          icon: Icons.history_outlined,
+                                          onPressed: () => _confirmAndRollback(s),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                );
+                              }).toList(),
+                            ),
+                ),
+              );
+            },
+          ),
+          if (_conflicts.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+              child: AppSectionCard(
+                title: 'Multi-Device Conflict Logs (${_conflicts.length})',
+                subtitle: 'Merge ke waqt jo purana record overwrite hua tha, use yahan se 1-click mein recover kar sakte hain',
+                icon: Icons.compare_arrows_outlined,
+                child: Column(
+                  children: _conflicts.asMap().entries.map((entry) {
+                    final c = entry.value;
+                    final uuid = c['conflict_uuid'] as String? ?? '';
+                    final table = c['table_name'] as String? ?? 'unknown';
+                    final winner = c['winner_device_id'] as String? ?? '';
+                    final loser = c['loser_device_id'] as String? ?? '';
+                    final detected = _formatIso(c['detected_at'] as String?);
+                    return Column(
+                      children: [
+                        if (entry.key > 0) const Divider(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '$table • $loser → overwritten by $winner',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  Text(
+                                    detected,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            AppSecondaryButton(
+                              label: 'Recover Old',
+                              icon: Icons.undo_outlined,
+                              onPressed: () => _recoverConflict(uuid, table),
+                            ),
+                          ],
+                        ),
+                      ],
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
           AppSectionCard(
             title: 'Recent Notifications & Activity Log',
             icon: Icons.notifications_outlined,

@@ -143,7 +143,53 @@ class BackupService {
       record.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    try {
+      await pruneOldLocalSnapshots(keepPerFolder: 10);
+    } catch (_) {}
     return record;
+  }
+
+  /// Keeps only the newest [keepPerFolder] `.db` snapshots (and their `.manifest.json`)
+  /// inside each `backups/<type>/` and `archives/<tier>/` directory so local disk
+  /// storage stays bounded automatically.
+  Future<int> pruneOldLocalSnapshots({int keepPerFolder = 10}) async {
+    final base = await AppDatabase.instance.getAppStorageDir();
+    int deletedCount = 0;
+
+    Future<void> pruneDir(Directory dir) async {
+      if (!await dir.exists()) return;
+      final dbFiles = <File>[];
+      await for (final entity in dir.list()) {
+        if (entity is File && entity.path.endsWith('.db')) {
+          dbFiles.add(entity);
+        }
+      }
+      if (dbFiles.length <= keepPerFolder) return;
+      final stats = <File, DateTime>{};
+      for (final f in dbFiles) {
+        stats[f] = (await f.stat()).modified;
+      }
+      dbFiles.sort((a, b) => stats[b]!.compareTo(stats[a]!));
+      for (final old in dbFiles.skip(keepPerFolder)) {
+        try {
+          await old.delete();
+          deletedCount++;
+          final manifest = File('${old.path}.manifest.json');
+          if (await manifest.exists()) await manifest.delete();
+        } catch (_) {}
+      }
+    }
+
+    for (final rootName in const ['backups', 'archives']) {
+      final root = Directory(p.join(base.path, rootName));
+      if (!await root.exists()) continue;
+      await for (final sub in root.list()) {
+        if (sub is Directory) {
+          await pruneDir(sub);
+        }
+      }
+    }
+    return deletedCount;
   }
 
   List<String> _defaultDriveSegments(String backupType, DateTime dt) {

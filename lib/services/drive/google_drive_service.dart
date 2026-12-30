@@ -5,6 +5,22 @@ import 'package:googleapis/drive/v3.dart' as drive;
 import '../../core/config/google_drive_config.dart';
 import 'google_drive_auth_service.dart';
 
+class DriveSnapshotEntry {
+  final String id;
+  final String name;
+  final String tier;
+  final int sizeBytes;
+  final DateTime? modifiedTime;
+
+  const DriveSnapshotEntry({
+    required this.id,
+    required this.name,
+    required this.tier,
+    required this.sizeBytes,
+    required this.modifiedTime,
+  });
+}
+
 /// Google Drive API v3 Service for visible folder backup, Two-Way DeviceSync,
 /// Weekly/Monthly/Yearly archives, and safe restore downloads.
 class GoogleDriveService {
@@ -216,6 +232,67 @@ class GoogleDriveService {
     final finalFile = File(destinationPath);
     if (await finalFile.exists()) await finalFile.delete();
     return tmpFile.rename(destinationPath);
+  }
+
+  /// Lists all `.db` backup snapshots across `Daily/`, `Weekly/`, `Monthly/`, `Yearly/`
+  /// on Google Drive (newest first) for Point-in-Time Rollback.
+  Future<List<DriveSnapshotEntry>> listPeriodSnapshots() async {
+    final api = await _api(interactive: false);
+    final rootId = await ensureFolder(GoogleDriveConfig.rootFolderName);
+    final results = <DriveSnapshotEntry>[];
+
+    Future<void> collectDbFiles(String folderId, String tierLabel) async {
+      final res = await _withRetry(
+        () => api.files.list(
+          q: "'$folderId' in parents and trashed = false",
+          orderBy: 'modifiedTime desc',
+          pageSize: 50,
+          $fields: 'files(id, name, mimeType, size, modifiedTime)',
+        ),
+      );
+      for (final f in res.files ?? <drive.File>[]) {
+        if (f.id == null) continue;
+        if (f.mimeType == _folderMime) {
+          await collectDbFiles(f.id!, tierLabel);
+        } else if ((f.name ?? '').endsWith('.db')) {
+          results.add(
+            DriveSnapshotEntry(
+              id: f.id!,
+              name: f.name ?? 'snapshot.db',
+              tier: tierLabel,
+              sizeBytes: int.tryParse(f.size ?? '') ?? 0,
+              modifiedTime: f.modifiedTime?.toLocal(),
+            ),
+          );
+        }
+      }
+    }
+
+    final topRes = await _withRetry(
+      () => api.files.list(
+        q: "'$rootId' in parents and mimeType = '$_folderMime' and trashed = false",
+        $fields: 'files(id, name)',
+      ),
+    );
+    const tierFolders = {
+      GoogleDriveConfig.dailyFolder: 'Daily',
+      GoogleDriveConfig.weeklyFolder: 'Weekly',
+      GoogleDriveConfig.monthlyFolder: 'Monthly',
+      GoogleDriveConfig.yearlyFolder: 'Yearly',
+    };
+    for (final folder in topRes.files ?? <drive.File>[]) {
+      final label = tierFolders[folder.name];
+      if (label != null && folder.id != null) {
+        await collectDbFiles(folder.id!, label);
+      }
+    }
+
+    results.sort((a, b) {
+      final at = a.modifiedTime ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final bt = b.modifiedTime ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return bt.compareTo(at);
+    });
+    return results;
   }
 
   /// Moves old backup files inside `EmbroideryProductionBackups/` to Google Drive
