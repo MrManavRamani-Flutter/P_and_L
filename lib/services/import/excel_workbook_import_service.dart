@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -102,25 +104,92 @@ class ExcelWorkbookImportService {
     _cachedExcel = null;
   }
 
+  /// Decodes any `.xlsx` file safely, automatically repairing common `openpyxl` /
+  /// Google Sheets XML quirks (`Target="/xl/..."` & self-closing `t="inlineStr"`)
+  /// that crash `package:excel`.
+  Excel _safeDecodeExcel(List<int> bytes) {
+    try {
+      return Excel.decodeBytes(bytes);
+    } catch (_) {
+      final decoded = ZipDecoder().decodeBytes(bytes);
+      final repaired = Archive();
+      for (final file in decoded) {
+        if (!file.isFile) {
+          repaired.addFile(file);
+          continue;
+        }
+        var content = file.content as List<int>;
+        if (file.name == 'xl/_rels/workbook.xml.rels') {
+          final txt = utf8.decode(content, allowMalformed: true).replaceAll('Target="/xl/', 'Target="');
+          content = utf8.encode(txt);
+        } else if (file.name.startsWith('xl/worksheets/sheet') && file.name.endsWith('.xml')) {
+          var txt = utf8.decode(content, allowMalformed: true);
+          txt = txt.replaceAll(RegExp(r'<is\s*/>'), '<is><t></t></is>');
+          txt = txt.replaceAll('<is></is>', '<is><t></t></is>');
+          txt = txt.replaceAllMapped(
+            RegExp(r'<c([^>]*)t="inlineStr"([^>]*)/\s*>'),
+            (m) => '<c${m.group(1)}t="inlineStr"${m.group(2)}><is><t></t></is></c>',
+          );
+          content = utf8.encode(txt);
+        }
+        repaired.addFile(ArchiveFile(file.name, content.length, content));
+      }
+      final fixedBytes = ZipEncoder().encode(repaired);
+      if (fixedBytes == null) rethrow;
+      return Excel.decodeBytes(fixedBytes);
+    }
+  }
+
   String _cellStr(List<Data?> row, int idx) {
     if (idx < 0 || idx >= row.length) return '';
     return row[idx]?.value?.toString().trim() ?? '';
   }
 
   int _cellInt(List<Data?> row, int idx, {int fallback = 0}) {
-    final s = _cellStr(row, idx).replaceAll(',', '');
-    return double.tryParse(s)?.round() ?? fallback;
+    final v = _cellDouble(row, idx, fallback: double.nan);
+    return v.isNaN ? fallback : v.round();
   }
 
   double _cellDouble(List<Data?> row, int idx, {double fallback = 0}) {
     final s = _cellStr(row, idx).replaceAll(',', '');
-    return double.tryParse(s) ?? fallback;
+    final direct = double.tryParse(s);
+    if (direct != null) return direct;
+
+    // Evaluate simple arithmetic formulas like "=343-122", "=100+50", "=12*4", "=200/2"
+    if (s.startsWith('=')) {
+      final expr = s.substring(1).replaceAll(' ', '');
+      final m = RegExp(r'^(\d+(?:\.\d+)?)([+\-*/])(\d+(?:\.\d+)?)$').firstMatch(expr);
+      if (m != null) {
+        final a = double.tryParse(m.group(1)!) ?? 0;
+        final op = m.group(2)!;
+        final b = double.tryParse(m.group(3)!) ?? 0;
+        return switch (op) {
+          '+' => a + b,
+          '-' => a - b,
+          '*' => a * b,
+          '/' => b != 0 ? a / b : fallback,
+          _ => fallback,
+        };
+      }
+    }
+    return fallback;
   }
 
   String _normDate(String raw) {
     final trimmed = raw.trim();
     if (trimmed.length >= 10 && RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(trimmed)) {
-      return trimmed.substring(0, 10);
+      var iso = trimmed.substring(0, 10);
+      if (iso.startsWith('0226-')) iso = '2026-${iso.substring(5)}';
+      return iso;
+    }
+    // Support DD-MM-YYYY / DD/MM/YYYY and auto-fix year typo 0226 -> 2026
+    final dmy = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$').firstMatch(trimmed);
+    if (dmy != null) {
+      final d = int.tryParse(dmy.group(1)!) ?? 1;
+      final m = int.tryParse(dmy.group(2)!) ?? 1;
+      var y = int.tryParse(dmy.group(3)!) ?? DateTime.now().year;
+      if (y == 226) y = 2026;
+      return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
     }
     final dt = DateTime.tryParse(trimmed);
     if (dt != null) return AppDateUtils.toIsoDate(dt);
@@ -163,7 +232,7 @@ class ExcelWorkbookImportService {
     final bytes = await File(filePath).readAsBytes();
     onProgress?.call('Decoding Excel sheets (please wait)...', 0, 1);
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    final excel = Excel.decodeBytes(bytes);
+    final excel = _safeDecodeExcel(bytes);
     _cachedFilePath = filePath;
     _cachedExcel = excel;
     onProgress?.call('Comparing sheets with database...', 0, excel.tables.length);
@@ -359,7 +428,7 @@ class ExcelWorkbookImportService {
       onProgress?.call('Reading Excel workbook...', 0, 1);
       await Future<void>.delayed(const Duration(milliseconds: 40));
       final bytes = await File(filePath).readAsBytes();
-      excel = Excel.decodeBytes(bytes);
+      excel = _safeDecodeExcel(bytes);
     }
     final db = await AppDatabase.instance.database;
     final now = AppDateUtils.nowIsoUtc();

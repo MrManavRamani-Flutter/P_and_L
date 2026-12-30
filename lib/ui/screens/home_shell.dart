@@ -7,6 +7,7 @@ import '../../services/branding/app_branding_service.dart';
 import '../../services/security/app_lock_service.dart';
 import '../../services/security/audit_log_service.dart';
 import 'backup_notifications_screen.dart';
+import 'calculator_screen.dart';
 import 'data_preview_screen.dart';
 import 'emb_screen.dart';
 import 'inventory_screen.dart';
@@ -78,7 +79,7 @@ class _HomeShellState extends State<HomeShell> {
   void _openBackupSettings() {
     setState(() {
       _settingsInitialTab = 2; // Backup tab inside Settings
-      _selectedIndex = 7;
+      _selectedIndex = _destinations.length - 1;
     });
   }
 
@@ -129,6 +130,11 @@ class _HomeShellState extends State<HomeShell> {
       label: 'Excel Export',
     ),
     NavigationDestination(
+      icon: Icon(Icons.calculate_outlined),
+      selectedIcon: Icon(Icons.calculate),
+      label: 'Calculator',
+    ),
+    NavigationDestination(
       icon: Icon(Icons.settings_outlined),
       selectedIcon: Icon(Icons.settings),
       label: AppStrings.navSettings,
@@ -144,6 +150,7 @@ class _HomeShellState extends State<HomeShell> {
       4 => const ProductionManagerScreen(),
       5 => const MonthlyCycleScreen(),
       6 => const DataPreviewScreen(),
+      7 => const CalculatorScreen(),
       _ => SettingsScreen(
           key: ValueKey('settings_tab_$_settingsInitialTab'),
           onLockNow: widget.onLockNow,
