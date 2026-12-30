@@ -30,6 +30,9 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
   List<({String sku, String design, int qty, double rateRs, double revenueRs})> _last30TopSkus = [];
   int _last30TotalSold = 0;
   String _last30WindowLabel = 'Last 30 Days';
+  List<({String sku, String design, int qty, String topReason})> _topReturnedSkus = [];
+  List<MapEntry<String, int>> _returnReasons = [];
+  int _totalReturnedPcs = 0;
   DatePeriodSelection _period = DatePeriodSelection.fromPreset(DatePeriodPreset.last30Days);
 
   @override
@@ -108,6 +111,42 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
       ));
     }
 
+    // Product Returns & Reason Analysis (stock_movements where movement_type = 'return_inward')
+    final retWhere = hasRange
+        ? "WHERE is_deleted = 0 AND movement_type = 'return_inward' AND movement_date >= ? AND movement_date <= ?"
+        : "WHERE is_deleted = 0 AND movement_type = 'return_inward'";
+    final retRows = await db.rawQuery(
+      'SELECT sku_code, qty, notes FROM stock_movements $retWhere',
+      whereArgs,
+    );
+    final retBySku = <String, int>{};
+    final retReasonBySku = <String, Map<String, int>>{};
+    final retReasonTotals = <String, int>{};
+    int retSum = 0;
+    for (final r in retRows) {
+      final sku = '${r['sku_code'] ?? ''}'.trim().toUpperCase();
+      final qty = (r['qty'] as num?)?.toInt() ?? 0;
+      if (sku.isEmpty || qty <= 0) continue;
+      retSum += qty;
+      retBySku[sku] = (retBySku[sku] ?? 0) + qty;
+      final rawNote = '${r['notes'] ?? ''}'.trim();
+      final reason = rawNote.isEmpty ? 'Customer / General Return' : rawNote;
+      retReasonTotals[reason] = (retReasonTotals[reason] ?? 0) + qty;
+      final skuReasons = retReasonBySku.putIfAbsent(sku, () => <String, int>{});
+      skuReasons[reason] = (skuReasons[reason] ?? 0) + qty;
+    }
+    final retSkuList = retBySku.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final topRetList = retSkuList.take(20).map((e) {
+      final parts = e.key.split('-');
+      final design = parts.length > 1 ? parts.sublist(0, parts.length - 1).join('-') : e.key;
+      final rMap = retReasonBySku[e.key] ?? const <String, int>{};
+      final topReason = rMap.isEmpty
+          ? '—'
+          : (rMap.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first.key;
+      return (sku: e.key, design: design, qty: e.value, topReason: topReason);
+    }).toList();
+    final reasonList = retReasonTotals.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+
     if (!mounted) return;
     setState(() {
       _channelSales = chList;
@@ -116,6 +155,9 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
       _last30TopSkus = last30List.take(25).toList();
       _last30TotalSold = last30Sum;
       _last30WindowLabel = _period.label;
+      _topReturnedSkus = topRetList;
+      _returnReasons = reasonList;
+      _totalReturnedPcs = retSum;
       _loading = false;
     });
   }
@@ -220,7 +262,7 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
                 const SizedBox(height: AppSpacing.md),
                 ResponsiveGrid(
                   minItemWidth: 200,
-                  maxColumns: 3,
+                  maxColumns: 4,
                   children: [
                     SummaryCard(
                       title: 'Total Portal Sales',
@@ -235,6 +277,15 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
                       subtitle: _channelSales.isNotEmpty ? '${_channelSales.first.value} pcs sold' : 'No sales yet',
                       accentColor: AppColors.profit,
                       icon: Icons.storefront_outlined,
+                    ),
+                    SummaryCard(
+                      title: 'Product Returns',
+                      value: '$_totalReturnedPcs pcs',
+                      subtitle: totalSold > 0
+                          ? 'Return Rate: ${((_totalReturnedPcs / totalSold) * 100).toStringAsFixed(1)}%'
+                          : '${_topReturnedSkus.length} SKUs returned',
+                      accentColor: _totalReturnedPcs > 0 ? AppColors.warning : AppColors.profit,
+                      icon: Icons.assignment_return_outlined,
                     ),
                     SummaryCard(
                       title: 'SKUs Needing Reorder',
@@ -444,6 +495,90 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
                             ];
                           }).toList(),
                         ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                ResponsiveGrid(
+                  minItemWidth: 340,
+                  maxColumns: 2,
+                  children: [
+                    AppSectionCard(
+                      title: 'Return Reasons Breakdown ($_totalReturnedPcs pcs)',
+                      subtitle: 'Kyun return aa rahe hain (${_period.label})',
+                      icon: Icons.help_outline,
+                      child: _returnReasons.isEmpty
+                          ? const Text('No product returns recorded in this period.')
+                          : Column(
+                              children: _returnReasons.take(10).map((e) {
+                                final ratio = _totalReturnedPcs > 0
+                                    ? (e.value / _totalReturnedPcs).clamp(0.0, 1.0)
+                                    : 0.0;
+                                final pct = (ratio * 100).toStringAsFixed(1);
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              e.key,
+                                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${e.value} pcs ($pct%)',
+                                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 5),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: LinearProgressIndicator(
+                                          value: ratio,
+                                          minHeight: 7,
+                                          backgroundColor: AppColors.warning.withValues(alpha: 0.14),
+                                          valueColor: const AlwaysStoppedAnimation<Color>(AppColors.warning),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                    ),
+                    AppSectionCard(
+                      title: 'Top Returned Products — Figure Wise',
+                      subtitle: 'Kaunse SKUs sabse zyada return ho rahe hain',
+                      icon: Icons.assignment_return_outlined,
+                      child: _topReturnedSkus.isEmpty
+                          ? const Text('No returned products in this period.')
+                          : AppDataTable(
+                              columns: const ['Rank', 'SKU Code', 'Design', 'Returned Qty', 'Share %', 'Reason / Notes'],
+                              rows: _topReturnedSkus.asMap().entries.map((entry) {
+                                final rank = entry.key + 1;
+                                final item = entry.value;
+                                final share = _totalReturnedPcs > 0
+                                    ? '${((item.qty / _totalReturnedPcs) * 100).toStringAsFixed(1)}%'
+                                    : '0%';
+                                return [
+                                  AppStatusBadge(
+                                    label: '#$rank',
+                                    tone: rank <= 3 ? AppStatusTone.warning : AppStatusTone.neutral,
+                                  ),
+                                  Text(item.sku, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                  Text(item.design),
+                                  Text('${item.qty} pcs', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                  Text(share),
+                                  Text(item.topReason),
+                                ];
+                              }).toList(),
+                            ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 AppSectionCard(

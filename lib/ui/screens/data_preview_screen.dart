@@ -534,7 +534,7 @@ class _DataPreviewScreenState extends State<DataPreviewScreen> {
       },
     );
     if (selectedNames == null || !mounted) return;
-    final sheets = allSheets.where((s) => selectedNames.contains(s.sheetName)).toList();
+    final sheets = allSheets.where((s) => selectedNames.enabledFields.contains(s.sheetName)).toList();
 
     setState(() => _exporting = true);
     try {

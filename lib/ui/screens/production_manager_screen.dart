@@ -322,7 +322,7 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
         ],
       );
       if (loc == null) return;
-      final bytes = _svc.exportToExcelBytes(_state, includedSheets: selected);
+      final bytes = _svc.exportToExcelBytes(_state, includedSheets: selected.enabledFields);
       final xfile = XFile.fromData(
         bytes,
         name: fileName,

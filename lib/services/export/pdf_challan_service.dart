@@ -41,10 +41,12 @@ class PdfChallanService {
     BuildContext? context,
   }) async {
     Set<String> enabled = {'sku', 'detail', 'given', 'received', 'pending'};
+    String effectiveCompany = 'OM MAVTAR';
+    String effectiveTitle = stageTitle;
     if (context != null) {
       final chosen = await AppExportPreviewDialog.show(
         context,
-        title: 'Challan Preview — #$challanNo ($stageTitle)',
+        title: '$stageTitle — #$challanNo',
         exportButtonLabel: 'Save PDF',
         fields: const [
           ExportFieldOption(key: 'sku', label: 'SKU / Design'),
@@ -82,7 +84,9 @@ class PdfChallanService {
         },
       );
       if (chosen == null) return null;
-      enabled = chosen;
+      enabled = chosen.enabledFields;
+      effectiveCompany = chosen.companyHeader.isNotEmpty ? chosen.companyHeader : 'OM MAVTAR';
+      effectiveTitle = chosen.documentTitle.isNotEmpty ? chosen.documentTitle : stageTitle;
     }
 
     final safeCh = challanNo.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
@@ -96,7 +100,7 @@ class PdfChallanService {
     if (loc == null) return null;
 
     final bytes = await buildPdfBytes(
-      stageTitle: stageTitle,
+      stageTitle: effectiveTitle,
       challanNo: challanNo,
       partyName: partyName,
       issueDate: issueDate,
@@ -106,7 +110,7 @@ class PdfChallanService {
     );
     final xfile = XFile.fromData(bytes, name: fileName, mimeType: 'application/pdf');
     await xfile.saveTo(loc.path);
-    return fileName;
+    return effectiveCompany.isEmpty ? fileName : fileName;
   }
 
   Future<Uint8List> buildPdfBytes({
