@@ -150,17 +150,48 @@ class _InventoryScreenState extends State<InventoryScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (photo != null)
-                  ClipRRect(
+                  InkWell(
                     borderRadius: BorderRadius.circular(10),
-                    child: Image.file(
-                      photo!,
-                      key: ValueKey('${photo!.path}_$version'),
-                      height: 250,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => const Padding(
-                        padding: EdgeInsets.all(20),
-                        child: Text('Unable to preview image. Try uploading PNG or JPG.'),
-                      ),
+                    onTap: () => AppPhotoPreviewScreen.show(
+                      ctx,
+                      imagePath: photo!.path,
+                      title: 'Design Photo — $skuCode',
+                    ),
+                    child: Stack(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.file(
+                            photo!,
+                            key: ValueKey('${photo!.path}_$version'),
+                            height: 250,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => const Padding(
+                              padding: EdgeInsets.all(20),
+                              child: Text('Unable to preview image. Try uploading PNG or JPG.'),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          right: 8,
+                          bottom: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.65),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.zoom_in, size: 14, color: Colors.white),
+                                SizedBox(width: 4),
+                                Text('Tap to Zoom / Drag', style: TextStyle(fontSize: 10.5, color: Colors.white)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   )
                 else
@@ -194,8 +225,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp']),
                     ],
                   );
-                  if (picked == null) return;
-                  final saved = await SkuPhotoService.instance.savePhotoFromXFile(skuCode, picked);
+                  if (picked == null || !ctx.mounted) return;
+                  final cropped = await AppPhotoCropRotateDialog.show(
+                    ctx,
+                    sourcePath: picked.path,
+                    outputDir: Directory.systemTemp.path,
+                  );
+                  if (cropped == null) return;
+                  final saved = await SkuPhotoService.instance.savePhotoFromXFile(
+                    skuCode,
+                    XFile(cropped),
+                  );
                   setD(() {
                     photo = saved;
                     version++;

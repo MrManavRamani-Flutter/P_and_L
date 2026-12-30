@@ -285,95 +285,124 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
         .toSet()
         .join(' / ');
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      elevation: 1,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.45)),
-      ),
-      child: InkWell(
-        onTap: () => _openDetail(d),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              height: 170,
-              width: double.infinity,
-              color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
-              child: hasPhoto
-                  ? Image.file(File(photoPath), fit: BoxFit.cover)
-                  : const Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.image_outlined, size: 36),
-                          SizedBox(height: 4),
-                          Text('No Image', style: TextStyle(fontSize: 11.5)),
-                        ],
-                      ),
-                    ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+    return SizedBox(
+      height: 345,
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        elevation: 1,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.45)),
+        ),
+        child: InkWell(
+          onTap: () => _openDetail(d),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Stack(
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${d['design'] ?? ''}',
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
-                          overflow: TextOverflow.ellipsis,
+                  Container(
+                    height: 185,
+                    width: double.infinity,
+                    color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+                    child: hasPhoto
+                        ? Image.file(
+                            File(photoPath),
+                            fit: BoxFit.cover,
+                            alignment: Alignment.topCenter,
+                          )
+                        : const Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.image_outlined, size: 36),
+                                SizedBox(height: 4),
+                                Text('No Image', style: TextStyle(fontSize: 11.5)),
+                              ],
+                            ),
+                          ),
+                  ),
+                  if (hasPhoto)
+                    Positioned(
+                      right: 8,
+                      top: 8,
+                      child: Material(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(20),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: () => AppPhotoPreviewScreen.show(
+                            context,
+                            imagePath: photoPath,
+                            title: '${d['design'] ?? 'Design'}',
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.all(6),
+                            child: Icon(Icons.zoom_in, size: 18, color: Colors.white),
+                          ),
                         ),
                       ),
-                      Text(
-                        '${d['date'] ?? ''}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      AppStatusBadge(label: 'Buy ₹${buy.toStringAsFixed(0)}', tone: AppStatusTone.success),
-                      AppStatusBadge(label: 'Sell ₹${sell.toStringAsFixed(0)}', tone: AppStatusTone.info),
-                      if (wsp > 0)
-                        AppStatusBadge(
-                          label: 'WSP ₹${wsp.toStringAsFixed(0)} (${marginPct.toStringAsFixed(0)}%)',
-                          tone: margin >= 0 ? AppStatusTone.warning : AppStatusTone.danger,
-                        ),
-                    ],
-                  ),
-                  if (fabInfo.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      fabInfo,
-                      style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
-                  ],
-                  if ('${d['colors'] ?? ''}'.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      'Colors: ${d['colors']}',
-                      style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
                 ],
               ),
-            ),
-          ],
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${d['design'] ?? ''}',
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Text(
+                            '${d['date'] ?? ''}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          AppStatusBadge(label: 'Buy ₹${buy.toStringAsFixed(0)}', tone: AppStatusTone.success),
+                          AppStatusBadge(label: 'Sell ₹${sell.toStringAsFixed(0)}', tone: AppStatusTone.info),
+                          if (wsp > 0)
+                            AppStatusBadge(
+                              label: 'WSP ₹${wsp.toStringAsFixed(0)} (${marginPct.toStringAsFixed(0)}%)',
+                              tone: margin >= 0 ? AppStatusTone.warning : AppStatusTone.danger,
+                            ),
+                        ],
+                      ),
+                      const Spacer(),
+                      Text(
+                        fabInfo.isNotEmpty ? fabInfo : 'Tap card to view full costing',
+                        style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        '${d['colors'] ?? ''}'.isNotEmpty ? 'Colors: ${d['colors']}' : ' ',
+                        style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -479,13 +508,17 @@ class _DesignCostingDetailScreenState extends State<DesignCostingDetailScreen> {
         XTypeGroup(label: 'Design Image', extensions: ['png', 'jpg', 'jpeg', 'webp']),
       ],
     );
-    if (file == null) return;
+    if (file == null || !mounted) return;
     final base = await AppDatabase.instance.getAppStorageDir();
-    final dir = Directory(p.join(base.path, 'costing_photos'));
-    if (!await dir.exists()) await dir.create(recursive: true);
-    final safeName = '${DateTime.now().millisecondsSinceEpoch}_${p.basename(file.path)}';
-    final copied = await File(file.path).copy(p.join(dir.path, safeName));
-    if (mounted) setState(() => _photoPath = copied.path);
+    final outDir = p.join(base.path, 'costing_photos');
+    final croppedPath = await AppPhotoCropRotateDialog.show(
+      context,
+      sourcePath: file.path,
+      outputDir: outDir,
+    );
+    if (croppedPath != null && mounted) {
+      setState(() => _photoPath = croppedPath);
+    }
   }
 
   Future<void> _pickDate() async {
@@ -645,25 +678,65 @@ class _DesignCostingDetailScreenState extends State<DesignCostingDetailScreen> {
               children: [
                 Column(
                   children: [
-                    Container(
-                      width: 170,
-                      height: 210,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Theme.of(context).dividerColor),
-                        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: (_photoPath != null && File(_photoPath!).existsSync())
+                          ? () => AppPhotoPreviewScreen.show(
+                                context,
+                                imagePath: _photoPath!,
+                                title: _designCtrl.text.trim().isEmpty
+                                    ? 'Design Photo'
+                                    : _designCtrl.text.trim(),
+                              )
+                          : _pickPhoto,
+                      child: Stack(
+                        children: [
+                          Container(
+                            width: 170,
+                            height: 210,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Theme.of(context).dividerColor),
+                              color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                            ),
+                            child: (_photoPath != null && File(_photoPath!).existsSync())
+                                ? ClipRRect(
+                                    borderRadius: BorderRadius.circular(9),
+                                    child: Image.file(
+                                      File(_photoPath!),
+                                      fit: BoxFit.cover,
+                                      alignment: Alignment.topCenter,
+                                    ),
+                                  )
+                                : const Center(child: Icon(Icons.image_outlined, size: 42)),
+                          ),
+                          if (_photoPath != null && File(_photoPath!).existsSync())
+                            Positioned(
+                              right: 6,
+                              bottom: 6,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.65),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.zoom_in, size: 13, color: Colors.white),
+                                    SizedBox(width: 3),
+                                    Text('Zoom', style: TextStyle(fontSize: 10, color: Colors.white)),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
-                      child: (_photoPath != null && File(_photoPath!).existsSync())
-                          ? ClipRRect(
-                              borderRadius: BorderRadius.circular(9),
-                              child: Image.file(File(_photoPath!), fit: BoxFit.cover),
-                            )
-                          : const Center(child: Icon(Icons.image_outlined, size: 42)),
                     ),
                     const SizedBox(height: 8),
                     AppSecondaryButton(
-                      label: _photoPath == null ? 'Add Photo' : 'Change Photo',
-                      icon: Icons.add_photo_alternate_outlined,
+                      label: _photoPath == null ? 'Add Photo' : 'Crop / Change',
+                      icon: Icons.crop_rotate_outlined,
                       onPressed: _pickPhoto,
                     ),
                   ],
@@ -703,7 +776,7 @@ class _DesignCostingDetailScreenState extends State<DesignCostingDetailScreen> {
             icon: Icons.table_chart_outlined,
             actions: [
               AppSecondaryButton(
-                label: '+ Add Row',
+                label: 'Add Row',
                 icon: Icons.add,
                 onPressed: () {
                   setState(() {
@@ -718,61 +791,77 @@ class _DesignCostingDetailScreenState extends State<DesignCostingDetailScreen> {
                 },
               ),
             ],
-            child: AppDataTable(
-              columnSpacing: 10,
-              horizontalMargin: 10,
-              columns: const ['Item', 'Buy Avg', 'Buy Rate', 'Buy Total', 'Sell Avg', 'Sell Rate', 'Sell Total'],
-              rows: _rows.map((r) {
-                final bt = _val(r.bAvg) * _val(r.bRate);
-                final st = _val(r.sAvg) * _val(r.sRate);
-                return [
-                  SizedBox(
-                    width: 145,
-                    child: TextField(
-                      controller: r.label,
-                      decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 72,
-                    child: TextField(
-                      controller: r.bAvg,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 78,
-                    child: TextField(
-                      controller: r.bRate,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ),
-                  Text('₹${bt.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                  SizedBox(
-                    width: 72,
-                    child: TextField(
-                      controller: r.sAvg,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 78,
-                    child: TextField(
-                      controller: r.sRate,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ),
-                  Text('₹${st.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                ];
-              }).toList(),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(
+                columnSpacing: 18,
+                horizontalMargin: 10,
+                headingRowHeight: 40,
+                dataRowMinHeight: 44,
+                dataRowMaxHeight: 48,
+                columns: const [
+                  DataColumn(label: Text('Item', style: TextStyle(fontWeight: FontWeight.w700))),
+                  DataColumn(label: Text('Buy Avg', style: TextStyle(fontWeight: FontWeight.w700))),
+                  DataColumn(label: Text('Buy Rate', style: TextStyle(fontWeight: FontWeight.w700))),
+                  DataColumn(label: Text('Buy Total', style: TextStyle(fontWeight: FontWeight.w700))),
+                  DataColumn(label: Text('Sell Avg', style: TextStyle(fontWeight: FontWeight.w700))),
+                  DataColumn(label: Text('Sell Rate', style: TextStyle(fontWeight: FontWeight.w700))),
+                  DataColumn(label: Text('Sell Total', style: TextStyle(fontWeight: FontWeight.w700))),
+                ],
+                rows: _rows.map((r) {
+                  final bt = _val(r.bAvg) * _val(r.bRate);
+                  final st = _val(r.sAvg) * _val(r.sRate);
+                  return DataRow(
+                    cells: [
+                      DataCell(SizedBox(
+                        width: 155,
+                        child: TextField(
+                          controller: r.label,
+                          decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+                        ),
+                      )),
+                      DataCell(SizedBox(
+                        width: 72,
+                        child: TextField(
+                          controller: r.bAvg,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      )),
+                      DataCell(SizedBox(
+                        width: 78,
+                        child: TextField(
+                          controller: r.bRate,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      )),
+                      DataCell(Text('₹${bt.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700))),
+                      DataCell(SizedBox(
+                        width: 72,
+                        child: TextField(
+                          controller: r.sAvg,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      )),
+                      DataCell(SizedBox(
+                        width: 78,
+                        child: TextField(
+                          controller: r.sRate,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      )),
+                      DataCell(Text('₹${st.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700))),
+                    ],
+                  );
+                }).toList(),
+              ),
             ),
           ),
         ],
