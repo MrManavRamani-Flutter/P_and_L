@@ -126,6 +126,7 @@ class MergeEngine {
       ['device_profiles', 'device_id', 'updated_at'],
       ['audit_logs', 'audit_uuid', 'created_at'],
       ['production_manager_docs', 'doc_key', 'updated_at'],
+      ['checking_press_items', 'item_uuid', 'updated_at'],
     ];
 
     try {

@@ -7,6 +7,7 @@ import '../../core/utils/date_utils.dart';
 import '../../core/utils/inventory_formulas.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/stock_repository.dart';
+import '../../services/export/pdf_challan_service.dart';
 import '../widgets/widgets.dart';
 
 enum _SilaiFilter { all, pendingOnly, done, repairing }
@@ -734,25 +735,56 @@ class _SilaiScreenState extends State<SilaiScreen> {
                   onEdit: () => _editProgram(s),
                   onDelete: () => _deleteProgram(s),
                 ),
-                IconButton(
-                  tooltip: s.pendingQty > 0
-                      ? 'Copy WhatsApp Follow-Up Reminder'
-                      : 'Copy Completed Status',
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    Icons.chat_outlined,
-                    size: 18,
-                    color: s.pendingQty > 0
-                        ? AppColors.profit
-                        : Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                  onPressed: () {
-                    final msg = s.pendingQty > 0
-                        ? 'Namaste ${p.partyName}, PRO-${p.proNo} (${p.skuCode}) ke ${s.pendingQty} pcs Silai pending hain (Given: ${p.givenDate}, Received: ${s.totalReceived}/${p.qty}). Kripya update share karein.'
-                        : 'Namaste ${p.partyName}, PRO-${p.proNo} (${p.skuCode}) complete received (${s.totalReceived}/${p.qty} pcs). Thank you!';
-                    Clipboard.setData(ClipboardData(text: msg));
-                    AppSnackbar.success(context, 'WhatsApp reminder copied for ${p.partyName}!');
-                  },
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Print / Save PDF Challan',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                      onPressed: () async {
+                        final saved = await PdfChallanService.instance.generateAndSaveChallan(
+                          stageTitle: 'SILAI PROGRAM CHALLAN',
+                          challanNo: 'PRO-${p.proNo}',
+                          partyName: p.partyName,
+                          issueDate: p.givenDate,
+                          notes: p.notes ?? '',
+                          items: [
+                            ChallanPdfItem(
+                              sku: p.skuCode,
+                              detail: 'Priority: ${p.priority} • Timeline: ${p.timelineDays}d',
+                              givenQty: p.qty,
+                              receivedQty: s.totalReceived,
+                              pendingQty: s.pendingQty > 0 ? s.pendingQty : 0,
+                            ),
+                          ],
+                        );
+                        if (saved != null && mounted) {
+                          AppSnackbar.success(context, 'Saved PDF: $saved');
+                        }
+                      },
+                    ),
+                    IconButton(
+                      tooltip: s.pendingQty > 0
+                          ? 'Copy WhatsApp Follow-Up Reminder'
+                          : 'Copy Completed Status',
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(
+                        Icons.chat_outlined,
+                        size: 18,
+                        color: s.pendingQty > 0
+                            ? AppColors.profit
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      onPressed: () {
+                        final msg = s.pendingQty > 0
+                            ? 'Namaste ${p.partyName}, PRO-${p.proNo} (${p.skuCode}) ke ${s.pendingQty} pcs Silai pending hain (Given: ${p.givenDate}, Received: ${s.totalReceived}/${p.qty}). Kripya update share karein.'
+                            : 'Namaste ${p.partyName}, PRO-${p.proNo} (${p.skuCode}) complete received (${s.totalReceived}/${p.qty} pcs). Thank you!';
+                        Clipboard.setData(ClipboardData(text: msg));
+                        AppSnackbar.success(context, 'WhatsApp reminder copied for ${p.partyName}!');
+                      },
+                    ),
+                  ],
                 ),
               ];
             }).toList(),

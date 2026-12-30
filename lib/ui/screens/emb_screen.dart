@@ -6,6 +6,7 @@ import '../../core/utils/date_utils.dart';
 import '../../core/utils/inventory_formulas.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/stock_repository.dart';
+import '../../services/export/pdf_challan_service.dart';
 import '../widgets/widgets.dart';
 
 enum _EmbFilter { all, pendingOnly, done }
@@ -417,6 +418,32 @@ class _EmbScreenState extends State<EmbScreen> {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    IconButton(
+                      tooltip: 'Print / Save PDF Challan',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                      onPressed: () async {
+                        final saved = await PdfChallanService.instance.generateAndSaveChallan(
+                          stageTitle: 'EMB JOB-WORK CHALLAN',
+                          challanNo: e.issueChallanNo,
+                          partyName: e.poNo.isNotEmpty ? 'PO #${e.poNo}' : 'EMB Karigar',
+                          issueDate: e.issueDate,
+                          notes: e.remark ?? '',
+                          items: [
+                            ChallanPdfItem(
+                              sku: e.skuCode,
+                              detail: '${e.colour} • ${e.part}',
+                              givenQty: e.issueQty,
+                              receivedQty: e.receivedQty,
+                              pendingQty: e.pendingQty > 0 ? e.pendingQty : 0,
+                            ),
+                          ],
+                        );
+                        if (saved != null && mounted) {
+                          AppSnackbar.success(context, 'Saved PDF: $saved');
+                        }
+                      },
+                    ),
                     IconButton(
                       tooltip: 'Copy WhatsApp Reminder',
                       visualDensity: VisualDensity.compact,

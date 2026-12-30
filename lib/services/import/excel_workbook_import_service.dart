@@ -12,6 +12,7 @@ import '../../core/utils/device_info_utils.dart';
 import '../../core/utils/money_utils.dart';
 import '../../data/database/app_database.dart';
 import '../../data/models/models.dart';
+import '../production/checking_press_service.dart';
 
 enum ImportConflictMode { skipDuplicates, replaceExisting }
 
@@ -1054,6 +1055,73 @@ class ExcelWorkbookImportService {
               ).toMap(),
             );
             embCount++;
+          }
+        } else if (name == 'checking' || name == 'in press') {
+          final stage = name == 'checking' ? 'CHECKING' : 'PRESS';
+          final iSku = colOf(['sku']);
+          final iParty = colOf(['given to party', 'party']);
+          final iCh = colOf(['challan', 'c.h']);
+          final iTot = colOf(['total pis', 'total pcs', 'total']);
+          final iPend = colOf(['pending']);
+          if (iSku < 0 || iTot < 0) continue;
+
+          // Load existing Checking/Press keys to stay duplicate-safe
+          final cpExisting = await db.query(CheckingPressService.tableName, where: 'is_deleted = 0');
+          final cpKeys = <String>{
+            for (final r in cpExisting)
+              '${r['stage']}|${r['challan_no']}|${(r['sku_code'] as String).toUpperCase()}|${r['total_qty']}',
+          };
+
+          // Detect LOT columns for Checking sheet
+          final lotCols = <int>[];
+          for (var c = 0; c < headers.length; c++) {
+            if (RegExp(r'^lot\s*\d+$').hasMatch(headers[c])) lotCols.add(c);
+          }
+
+          for (var r = headerIdx + 1; r < rows.length; r++) {
+            final row = rows[r];
+            final sku = _cellStr(row, iSku).toUpperCase();
+            final tot = _cellInt(row, iTot);
+            if (sku.isEmpty || tot <= 0) continue;
+
+            final ch = iCh >= 0 && _cellStr(row, iCh).isNotEmpty ? _cellStr(row, iCh) : 'CH';
+            final key = '$stage|$ch|$sku|$tot';
+            if (cpKeys.contains(key)) {
+              skippedCount++;
+              continue;
+            }
+            cpKeys.add(key);
+
+            var recv = 0;
+            if (lotCols.isNotEmpty) {
+              for (final lc in lotCols) {
+                recv += _cellInt(row, lc);
+              }
+            } else if (iPend >= 0) {
+              final pend = _cellInt(row, iPend);
+              recv = tot > pend ? (tot - pend) : 0;
+            }
+
+            await qInsert(
+              CheckingPressService.tableName,
+              CheckingPressItem(
+                itemUuid: _uuid.v4(),
+                stage: stage,
+                issueDate: AppDateUtils.toIsoDate(DateTime.now()),
+                challanNo: ch,
+                partyName: iParty >= 0 && _cellStr(row, iParty).isNotEmpty
+                    ? _cellStr(row, iParty)
+                    : 'Party',
+                skuCode: sku,
+                totalQty: tot,
+                receivedQty: recv,
+                status: (tot - recv) <= 0 ? 'DONE' : 'PENDING',
+                notes: 'Excel Import ($stage)',
+                deviceId: dev,
+                createdAt: now,
+                updatedAt: now,
+              ).toMap(),
+            );
           }
         }
       }

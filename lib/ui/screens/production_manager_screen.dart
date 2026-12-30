@@ -7,8 +7,10 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/utils/date_utils.dart';
+import '../../services/export/pdf_challan_service.dart';
 import '../../services/production/production_manager_service.dart';
 import '../widgets/widgets.dart';
+import 'checking_press_tab.dart';
 
 /// Fully upgraded **Production Manager** module (100% compatible with
 /// `Production Manager.html` `pm2` JSON schema & Google Drive backup/merge).
@@ -1172,7 +1174,7 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
     }).toList();
 
     return DefaultTabController(
-      length: 5,
+      length: 6,
       child: Column(
         children: [
           Container(
@@ -1205,6 +1207,7 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                 Tab(icon: const Icon(Icons.layers_outlined, size: 18), text: 'Fabric (${fabrics.length})'),
                 Tab(icon: const Icon(Icons.design_services_outlined, size: 18), text: 'Planning (${plans.length})'),
                 Tab(icon: const Icon(Icons.work_outline, size: 18), text: 'Job Work (${openJobEntries.length})'),
+                const Tab(icon: Icon(Icons.fact_check_outlined, size: 18), text: 'Checking / Press'),
                 Tab(icon: const Icon(Icons.assignment_return_outlined, size: 18), text: 'Return / Damage (${damages.length})'),
               ],
             ),
@@ -1604,6 +1607,31 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                                     onPressed: () => _receiveJobPcsDialog(i),
                                   ),
                                 IconButton(
+                                  tooltip: 'Print / Save PDF Challan',
+                                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                                  onPressed: () async {
+                                    final saved = await PdfChallanService.instance.generateAndSaveChallan(
+                                      stageTitle: '${j['stage']} CHALLAN'.toUpperCase(),
+                                      challanNo: '${j['ch']}',
+                                      partyName: '${j['party']}',
+                                      issueDate: '${j['date']}',
+                                      notes: '${j['note'] ?? ''}',
+                                      items: [
+                                        ChallanPdfItem(
+                                          sku: '${j['part']}',
+                                          detail: j['plan'] == 0 ? '${j['stage']}' : 'Plan #${j['plan']} • ${j['stage']}',
+                                          givenQty: ((j['pcs'] as num?)?.round()) ?? 0,
+                                          receivedQty: recd.round(),
+                                          pendingQty: pend.round(),
+                                        ),
+                                      ],
+                                    );
+                                    if (saved != null && mounted) {
+                                      AppSnackbar.success(context, 'Saved PDF: $saved');
+                                    }
+                                  },
+                                ),
+                                IconButton(
                                   tooltip: 'Edit Challan',
                                   icon: const Icon(Icons.edit_outlined, size: 18),
                                   onPressed: () => _openJobWorkDialog(editIndex: i),
@@ -1633,7 +1661,10 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                   ],
                 ),
 
-                // 5. FABRIC RETURN / DAMAGED
+                // 5. CHECKING & IN PRESS
+                const CheckingPressTab(),
+
+                // 6. FABRIC RETURN / DAMAGED
                 AppPageContainer(
                   title: 'Fabric Return & Damaged Log',
                   subtitle: 'Party-wise damaged fabric, Pending / Settled tracking & Edit/Delete',

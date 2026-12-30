@@ -77,6 +77,24 @@ class DatabaseMigrations {
       updated_at TEXT NOT NULL
     );
     ''',
+    '''
+    CREATE TABLE IF NOT EXISTS checking_press_items (
+      item_uuid TEXT PRIMARY KEY,
+      stage TEXT NOT NULL,
+      issue_date TEXT NOT NULL,
+      challan_no TEXT NOT NULL,
+      party_name TEXT NOT NULL,
+      sku_code TEXT NOT NULL,
+      total_qty INTEGER NOT NULL,
+      received_qty INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      notes TEXT NOT NULL DEFAULT '',
+      device_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      is_deleted INTEGER NOT NULL DEFAULT 0
+    );
+    ''',
   ];
 
   /// Ensures `schema_meta` + all baseline Version 1 tables & columns exist safely.
