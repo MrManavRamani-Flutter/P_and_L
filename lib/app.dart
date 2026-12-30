@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
 import 'services/branding/app_branding_service.dart';
 import 'services/branding/app_theme_service.dart';
@@ -55,30 +54,33 @@ class _EmbroideryProAppState extends State<EmbroideryProApp> {
     return ValueListenableBuilder<String>(
       valueListenable: AppBrandingService.instance.appNameNotifier,
       builder: (context, appName, _) {
-        return ValueListenableBuilder<bool>(
-          valueListenable: AppThemeService.instance.isDarkNotifier,
-          builder: (context, isDark, _) {
-            return MaterialApp(
-              title: appName,
-              debugShowCheckedModeBanner: false,
-              theme: AppTheme.build(
-                primary: AppColors.navyPrimary,
-                isDark: isDark,
-              ),
-              home: _checkingLock
-                  ? const AppLoadingScreen(message: 'Checking security lock settings...')
-                  : _needsProfile
-                      ? ProfileSetupScreen(
-                          onCompleted: () => setState(() {
-                            _needsProfile = false;
-                            _needsUnlock = false;
-                          }),
-                        )
-                      : _needsUnlock
-                          ? LockScreen(onUnlocked: () => setState(() => _needsUnlock = false))
-                          : HomeShell(onLockNow: _lockNow),
-            );
-          },
+        return ValueListenableBuilder<Color>(
+          valueListenable: AppBrandingService.instance.brandColorNotifier,
+          builder: (context, brandColor, _) => ValueListenableBuilder<bool>(
+            valueListenable: AppThemeService.instance.isDarkNotifier,
+            builder: (context, isDark, _) {
+              return MaterialApp(
+                title: appName,
+                debugShowCheckedModeBanner: false,
+                theme: AppTheme.build(
+                  primary: brandColor,
+                  isDark: isDark,
+                ),
+                home: _checkingLock
+                    ? const AppLoadingScreen(message: 'Checking security lock settings...')
+                    : _needsProfile
+                        ? ProfileSetupScreen(
+                            onCompleted: () => setState(() {
+                              _needsProfile = false;
+                              _needsUnlock = false;
+                            }),
+                          )
+                        : _needsUnlock
+                            ? LockScreen(onUnlocked: () => setState(() => _needsUnlock = false))
+                            : HomeShell(onLockNow: _lockNow),
+              );
+            },
+          ),
         );
       },
     );

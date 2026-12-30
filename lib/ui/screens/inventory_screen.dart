@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,6 +8,7 @@ import '../../core/theme/theme.dart';
 import '../../core/utils/money_utils.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/stock_repository.dart';
+import '../../services/inventory/sku_photo_service.dart';
 import '../widgets/widgets.dart';
 import 'sku_ledger_screen.dart';
 import 'stock_analytics_screen.dart';
@@ -116,6 +120,61 @@ class _InventoryScreenState extends State<InventoryScreen> {
       return _cellPill('$qty', AppColors.warning, AppColors.warningBg);
     }
     return const Text('0', style: TextStyle(color: AppColors.textMuted));
+  }
+
+  Future<void> _openPhotoDialog(String skuCode) async {
+    File? photo = await SkuPhotoService.instance.getPhoto(skuCode);
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text('Design Photo — $skuCode'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (photo != null)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.file(photo!, height: 240, fit: BoxFit.contain),
+                  )
+                else
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text('No design photo attached yet for this SKU.'),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            if (photo != null)
+              TextButton(
+                onPressed: () async {
+                  await SkuPhotoService.instance.deletePhoto(skuCode);
+                  setD(() => photo = null);
+                },
+                child: const Text('Remove', style: TextStyle(color: AppColors.loss)),
+              ),
+            TextButton(
+              onPressed: () async {
+                final picked = await openFile(
+                  acceptedTypeGroups: const [
+                    XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp']),
+                  ],
+                );
+                if (picked == null) return;
+                final saved = await SkuPhotoService.instance.savePhoto(skuCode, picked.path);
+                setD(() => photo = saved);
+              },
+              child: Text(photo == null ? 'Upload Photo' : 'Change Photo'),
+            ),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _showFormulaBreakdown(InventorySummaryRow r) async {
@@ -766,6 +825,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
                             : AppColors.profit,
                       ),
                       onPressed: () => _showFormulaBreakdown(r),
+                    ),
+                    IconButton(
+                      tooltip: 'Design Photo',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                      icon: const Icon(Icons.photo_camera_outlined, size: 16),
+                      onPressed: () => _openPhotoDialog(r.sku.skuCode),
                     ),
                     IconButton(
                       tooltip: 'SKU Ledger',

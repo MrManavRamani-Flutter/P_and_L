@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../core/utils/date_utils.dart';
 import '../../core/utils/money_utils.dart';
+import '../../services/export/pdf_invoice_service.dart';
 import '../widgets/widgets.dart';
 
 /// Dedicated **Rate & Production Calculator** section:
@@ -101,6 +103,96 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   Future<void> _copyText(String label, String text) async {
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) AppSnackbar.success(context, '$label copied to clipboard!');
+  }
+
+  Future<void> _openGstInvoiceDialog({
+    required int qty,
+    required double rateExclGst,
+    required double gstPercent,
+  }) async {
+    final invNoCtrl = TextEditingController(text: 'INV-${DateTime.now().millisecondsSinceEpoch % 10000}');
+    final buyerCtrl = TextEditingController();
+    final buyerGstinCtrl = TextEditingController();
+    final sellerGstinCtrl = TextEditingController();
+    final itemCtrl = TextEditingController(text: 'Embroidered Suit / Kurti Batch');
+    final hsnCtrl = TextEditingController(text: '6204');
+    bool igst = false;
+
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setD) => AlertDialog(
+            title: const Text('Generate GST Tax Invoice PDF'),
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AppTextField(label: 'Invoice No. *', controller: invNoCtrl),
+                    const SizedBox(height: 10),
+                    AppTextField(label: 'Buyer / Party Name *', controller: buyerCtrl),
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      Expanded(child: AppTextField(label: 'Buyer GSTIN (opt)', controller: buyerGstinCtrl)),
+                      const SizedBox(width: 8),
+                      Expanded(child: AppTextField(label: 'Your GSTIN (opt)', controller: sellerGstinCtrl)),
+                    ]),
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      Expanded(flex: 2, child: AppTextField(label: 'Item Description', controller: itemCtrl)),
+                      const SizedBox(width: 8),
+                      Expanded(child: AppTextField(label: 'HSN Code', controller: hsnCtrl)),
+                    ]),
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('Interstate IGST (${gstPercent.toStringAsFixed(1)}%) instead of CGST+SGST'),
+                      value: igst,
+                      onChanged: (v) => setD(() => igst = v ?? false),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () {
+                  if (buyerCtrl.text.trim().isEmpty) return;
+                  Navigator.of(ctx).pop(true);
+                },
+                child: const Text('Save Invoice PDF'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (ok != true) return;
+      final saved = await PdfInvoiceService.instance.generateAndSaveInvoice(
+        invoiceNo: invNoCtrl.text.trim(),
+        invoiceDate: AppDateUtils.toIsoDate(DateTime.now()),
+        buyerName: buyerCtrl.text.trim(),
+        buyerGstin: buyerGstinCtrl.text.trim(),
+        sellerGstin: sellerGstinCtrl.text.trim(),
+        itemDescription: itemCtrl.text.trim().isEmpty ? 'Embroidered Garment' : itemCtrl.text.trim(),
+        hsnCode: hsnCtrl.text.trim().isEmpty ? '6204' : hsnCtrl.text.trim(),
+        qty: qty,
+        unitRate: rateExclGst,
+        gstPercent: gstPercent,
+        isInterstateIgst: igst,
+      );
+      if (saved != null && mounted) AppSnackbar.success(context, 'Saved GST Invoice: $saved');
+    } finally {
+      invNoCtrl.dispose();
+      buyerCtrl.dispose();
+      buyerGstinCtrl.dispose();
+      sellerGstinCtrl.dispose();
+      itemCtrl.dispose();
+      hsnCtrl.dispose();
+    }
   }
 
   @override
@@ -478,6 +570,15 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           label: 'Copy Costing',
           icon: Icons.copy_outlined,
           onPressed: () => _copyText('Production Costing', shareText),
+        ),
+        AppPrimaryButton(
+          label: 'GST Invoice PDF',
+          icon: Icons.picture_as_pdf_outlined,
+          onPressed: () => _openGstInvoiceDialog(
+            qty: batchQty > 0 ? batchQty : 1,
+            rateExclGst: sellExclGst,
+            gstPercent: gstPct,
+          ),
         ),
       ],
       children: [

@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
@@ -510,6 +513,77 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onPressed: _resetAppName,
                   ),
                 ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        AppSectionCard(
+          title: 'Custom Factory Logo & Brand Color',
+          subtitle: 'Logo & theme color apply LIVE across AppBar & PDFs',
+          icon: Icons.palette_outlined,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ValueListenableBuilder<String?>(
+                valueListenable: AppBrandingService.instance.logoPathNotifier,
+                builder: (ctx, logoPath, _) {
+                  final hasLogo = logoPath != null && File(logoPath).existsSync();
+                  return Wrap(
+                    spacing: 12,
+                    runSpacing: 10,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (hasLogo)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.file(File(logoPath), width: 44, height: 44, fit: BoxFit.cover),
+                        ),
+                      AppSecondaryButton(
+                        label: hasLogo ? 'Change Logo' : 'Upload Factory Logo',
+                        icon: Icons.image_outlined,
+                        onPressed: () async {
+                          final picked = await openFile(
+                            acceptedTypeGroups: const [
+                              XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp']),
+                            ],
+                          );
+                          if (picked == null) return;
+                          await AppBrandingService.instance.setLogoFromFile(picked.path);
+                          if (mounted) AppSnackbar.success(context, 'Factory logo updated!');
+                        },
+                      ),
+                      if (hasLogo)
+                        AppSecondaryButton(
+                          label: 'Remove Logo',
+                          icon: Icons.delete_outline,
+                          onPressed: () async {
+                            await AppBrandingService.instance.clearLogo();
+                            if (mounted) AppSnackbar.info(context, 'Logo removed.');
+                          },
+                        ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: AppSpacing.md),
+              const Text('Theme Accent Color', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+              const SizedBox(height: 8),
+              ValueListenableBuilder<Color>(
+                valueListenable: AppBrandingService.instance.brandColorNotifier,
+                builder: (ctx, activeColor, _) => Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: AppBrandingService.brandPresets.map((p) {
+                    final selected = activeColor.toARGB32() == p.color.toARGB32();
+                    return ChoiceChip(
+                      avatar: CircleAvatar(backgroundColor: p.color, radius: 9),
+                      label: Text(p.name),
+                      selected: selected,
+                      onSelected: (_) => AppBrandingService.instance.setBrandColor(p.color),
+                    );
+                  }).toList(),
+                ),
               ),
             ],
           ),

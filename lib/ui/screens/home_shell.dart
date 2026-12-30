@@ -1,15 +1,21 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/strings/strings.dart';
 import '../../core/theme/theme.dart';
 import '../../services/backup/auto_backup_scheduler.dart';
 import '../../services/branding/app_branding_service.dart';
+import '../../services/export/daily_report_service.dart';
 import '../../services/security/app_lock_service.dart';
 import '../../services/security/audit_log_service.dart';
+import '../widgets/app_snackbar.dart';
 import 'backup_notifications_screen.dart';
 import 'calculator_screen.dart';
 import 'data_preview_screen.dart';
 import 'emb_screen.dart';
+import 'global_search_dialog.dart';
 import 'inventory_screen.dart';
 import 'inward_sales_screen.dart';
 import 'monthly_cycle_screen.dart';
@@ -168,17 +174,33 @@ class _HomeShellState extends State<HomeShell> {
         titleSpacing: isWide ? AppSpacing.lg : AppSpacing.sm,
         title: Row(
           children: [
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: AppColors.textOnPrimary.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-              ),
-              child: const Icon(
-                Icons.inventory_2_outlined,
-                color: AppColors.textOnPrimary,
-                size: 18,
-              ),
+            ValueListenableBuilder<String?>(
+              valueListenable: AppBrandingService.instance.logoPathNotifier,
+              builder: (context, logoPath, _) {
+                if (logoPath != null && File(logoPath).existsSync()) {
+                  return ClipRRect(
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                    child: Image.file(
+                      File(logoPath),
+                      width: 30,
+                      height: 30,
+                      fit: BoxFit.cover,
+                    ),
+                  );
+                }
+                return Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: AppColors.textOnPrimary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                  ),
+                  child: const Icon(
+                    Icons.inventory_2_outlined,
+                    color: AppColors.textOnPrimary,
+                    size: 18,
+                  ),
+                );
+              },
             ),
             const SizedBox(width: AppSpacing.sm),
             Flexible(
@@ -194,6 +216,29 @@ class _HomeShellState extends State<HomeShell> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Quick Search (SKU, Party, Challan)',
+            icon: const Icon(Icons.search),
+            onPressed: () {
+              showDialog<void>(
+                context: context,
+                builder: (_) => GlobalSearchDialog(
+                  onNavigateToTab: (idx) => setState(() => _selectedIndex = idx),
+                ),
+              );
+            },
+          ),
+          IconButton(
+            tooltip: 'Copy Daily WhatsApp Report',
+            icon: const Icon(Icons.summarize_outlined),
+            onPressed: () async {
+              final report = await DailyReportService.instance.buildTodayWhatsAppSummary();
+              await Clipboard.setData(ClipboardData(text: report));
+              if (mounted) {
+                AppSnackbar.success(context, 'Today\'s WhatsApp Report copied!');
+              }
+            },
+          ),
           ValueListenableBuilder<bool>(
             valueListenable: AutoBackupScheduler.instance.connectedNotifier,
             builder: (context, connected, _) => Padding(
