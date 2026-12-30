@@ -51,6 +51,11 @@ class AutoBackupScheduler {
   final ValueNotifier<int> intervalHoursNotifier = ValueNotifier<int>(2);
   final ValueNotifier<String?> lastBackupAtNotifier = ValueNotifier<String?>(null);
   final ValueNotifier<bool> hasPendingChangesNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<int> pendingBackupCountNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> pendingRestoreCountNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<List<RemoteBackupNotice>> pendingRemoteListNotifier =
+      ValueNotifier<List<RemoteBackupNotice>>([]);
+  final ValueNotifier<bool> isSyncingNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<String> statusNotifier =
       ValueNotifier<String>('Checking backup status...');
   final ValueNotifier<String?> remoteUpdateNotifier = ValueNotifier<String?>(null);
@@ -60,6 +65,7 @@ class AutoBackupScheduler {
   Timer? _dailyTimer;
   Timer? _periodicTimer;
   Timer? _remoteCheckTimer;
+  Timer? _localChangeTimer;
   bool _isRunning = false;
   DateTime? _latestSeenRemoteTime;
   DateTime? _lastRemoteCheckAt;
@@ -95,6 +101,12 @@ class AutoBackupScheduler {
       const Duration(minutes: 5),
       (_) => unawaited(checkForRemoteBackups()),
     );
+    _localChangeTimer?.cancel();
+    // Purely local SQLite check (0 Drive API calls) so pending backup count stays live.
+    _localChangeTimer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => unawaited(refreshLocalChangeCount()),
+    );
   }
 
   Future<void> refreshStatus() async {
@@ -110,16 +122,68 @@ class AutoBackupScheduler {
       }
       lastBackupAtNotifier.value = await _readSetting(_kLastBackupAt);
       // Local-only check (0 Google Drive API calls) to show Up to Date vs Changes Ready
+      await refreshLocalChangeCount();
+      _updateStatusLine();
+    } catch (_) {}
+  }
+
+  static const List<String> _trackedTables = [
+    'skus',
+    'stock_movements',
+    'portal_sales',
+    'silai_programs',
+    'silai_lots',
+    'emb_programs',
+    'monthly_stock_snapshots',
+    'production_manager_docs',
+    'checking_press_items',
+    'party_ledger_entries',
+    'sku_photos',
+  ];
+
+  /// Purely local SQLite check (0 Drive API calls) that updates both
+  /// [hasPendingChangesNotifier] and exact [pendingBackupCountNotifier].
+  Future<int> refreshLocalChangeCount() async {
+    try {
       final total = await countTotalBusinessRecords();
       if (total == 0) {
         hasPendingChangesNotifier.value = false;
-      } else {
-        final curFp = await computeDataFingerprint();
-        final lastFp = await _readSetting(_kLastFingerprint);
-        hasPendingChangesNotifier.value = lastFp == null || curFp != lastFp;
+        pendingBackupCountNotifier.value = 0;
+        return 0;
       }
-      _updateStatusLine();
-    } catch (_) {}
+      final curFp = await computeDataFingerprint();
+      final lastFp = await _readSetting(_kLastFingerprint);
+      final changed = lastFp == null || curFp != lastFp;
+      if (!changed) {
+        hasPendingChangesNotifier.value = false;
+        pendingBackupCountNotifier.value = 0;
+        return 0;
+      }
+
+      final lastAt = await _readSetting(_kLastBackupAt);
+      int pending = 0;
+      if (lastAt == null || lastAt.isEmpty) {
+        pending = total;
+      } else {
+        final db = await AppDatabase.instance.database;
+        for (final t in _trackedTables) {
+          try {
+            final col = t == 'monthly_stock_snapshots' ? 'closed_at' : 'updated_at';
+            final rows = await db.rawQuery(
+              'SELECT COUNT(*) AS cnt FROM $t WHERE $col > ?',
+              [lastAt],
+            );
+            pending += (rows.first['cnt'] as num?)?.toInt() ?? 0;
+          } catch (_) {}
+        }
+        if (pending == 0) pending = 1; // Fingerprint changed (e.g. hard delete)
+      }
+      hasPendingChangesNotifier.value = true;
+      pendingBackupCountNotifier.value = pending;
+      return pending;
+    } catch (_) {
+      return pendingBackupCountNotifier.value;
+    }
   }
 
   void setConnected(bool connected) {
@@ -177,23 +241,15 @@ class AutoBackupScheduler {
     _periodicTimer = null;
     _remoteCheckTimer?.cancel();
     _remoteCheckTimer = null;
+    _localChangeTimer?.cancel();
+    _localChangeTimer = null;
   }
 
   /// Fast change-detection fingerprint across all Part 1 operational tables.
   Future<String> computeDataFingerprint() async {
     final db = await AppDatabase.instance.database;
     final parts = <String>[];
-    const tables = [
-      'skus',
-      'stock_movements',
-      'portal_sales',
-      'silai_programs',
-      'silai_lots',
-      'emb_programs',
-      'monthly_stock_snapshots',
-      'production_manager_docs',
-    ];
-    for (final t in tables) {
+    for (final t in _trackedTables) {
       try {
         final col = t == 'monthly_stock_snapshots' ? 'closed_at' : 'updated_at';
         final rows = await db.rawQuery(
@@ -253,23 +309,29 @@ class AutoBackupScheduler {
       if (!signedIn) return;
       _lastRemoteCheckAt = DateTime.now();
 
-      final remote = await MergeEngine.instance.checkLatestRemoteUpload();
-      if (remote == null) return;
-
       final savedRaw = await _readSetting(_kLastSeenRemoteAt);
-      final savedDt = savedRaw == null ? null : DateTime.tryParse(savedRaw)?.toUtc();
-      if (savedDt != null && !remote.modifiedTime.isAfter(savedDt)) {
-        return; // Already synced/seen this remote upload.
+      final totalRecords = await countTotalBusinessRecords();
+      final pendingList = await MergeEngine.instance.listPendingRemoteUploads(
+        sinceIsoUtc: savedRaw,
+        includeOwnIfLocalEmpty: totalRecords == 0,
+      );
+      pendingRemoteListNotifier.value = pendingList;
+      pendingRestoreCountNotifier.value = pendingList.length;
+
+      if (pendingList.isEmpty) {
+        remoteUpdateNotifier.value = null;
+        return;
       }
 
+      final remote = pendingList.first;
       _latestSeenRemoteTime = remote.modifiedTime;
       final localTime = remote.modifiedTime.toLocal();
       final msg =
-          '${remote.deviceName} ne naya backup Google Drive par upload kiya (${localTime.hour.toString().padLeft(2, "0")}:${localTime.minute.toString().padLeft(2, "0")}). Kripya "Sync & Merge Devices" se restore karein!';
+          '${pendingList.length} device update(s) ready to restore (latest: ${remote.deviceName} at ${localTime.hour.toString().padLeft(2, "0")}:${localTime.minute.toString().padLeft(2, "0")}).';
       if (remoteUpdateNotifier.value != msg) {
         remoteUpdateNotifier.value = msg;
         _addNotice(
-          'Naya Backup Available (Restore Karein!)',
+          'Restore Available (${pendingList.length})',
           msg,
           isSuccess: true,
         );
@@ -284,6 +346,8 @@ class AutoBackupScheduler {
     final ts = (_latestSeenRemoteTime ?? DateTime.now().toUtc()).toIso8601String();
     await _writeSetting(_kLastSeenRemoteAt, ts);
     remoteUpdateNotifier.value = null;
+    pendingRestoreCountNotifier.value = 0;
+    pendingRemoteListNotifier.value = const [];
   }
 
   /// Runs safely on app startup: flushes offline queue & checks other devices.
@@ -316,22 +380,37 @@ class AutoBackupScheduler {
   Future<int> countTotalBusinessRecords() async {
     final db = await AppDatabase.instance.database;
     var total = 0;
-    const tables = [
-      'skus',
-      'stock_movements',
-      'portal_sales',
-      'silai_programs',
-      'emb_programs',
-      'monthly_stock_snapshots',
-      'production_manager_docs',
-    ];
-    for (final t in tables) {
+    for (final t in _trackedTables) {
       try {
         final rows = await db.rawQuery('SELECT COUNT(*) AS cnt FROM $t');
         total += (rows.first['cnt'] as num?)?.toInt() ?? 0;
       } catch (_) {}
     }
     return total;
+  }
+
+  /// Direct 1-click Restore/Merge from Google Drive (Step 1 when both Restore & Backup are pending).
+  Future<String> restoreFromDriveNow() async {
+    final signedIn = await GoogleDriveAuthService.instance.isSignedIn();
+    connectedNotifier.value = signedIn;
+    if (!signedIn) {
+      throw StateError('Please connect Google Drive first.');
+    }
+    if (isSyncingNotifier.value) return 'Sync already in progress...';
+    isSyncingNotifier.value = true;
+    try {
+      statusNotifier.value = 'Restoring & merging updates from Google Drive...';
+      final merged = await MergeEngine.instance.syncAndMergeFromOtherDevices();
+      await markRemoteBackupSynced();
+      await refreshLocalChangeCount();
+      final summary =
+          'Restored +${merged.inserted} new, ~${merged.updated} updated (${merged.conflicts} conflicts logged).';
+      statusNotifier.value = '✓ $summary';
+      _addNotice('Restore & Merge Complete', summary, isSuccess: true);
+      return summary;
+    } finally {
+      isSyncingNotifier.value = false;
+    }
   }
 
   /// Unified 1-click Smart Sync & Merge (Backup + Restore + Users Directory):
@@ -345,27 +424,35 @@ class AutoBackupScheduler {
     if (!signedIn) {
       throw StateError('Please connect Google Drive first.');
     }
-
-    int inserted = 0;
-    int updated = 0;
+    isSyncingNotifier.value = true;
     try {
-      final merged = await MergeEngine.instance.syncAndMergeFromOtherDevices();
-      inserted = merged.inserted;
-      updated = merged.updated;
-      await markRemoteBackupSynced();
-    } catch (_) {}
+      int inserted = 0;
+      int updated = 0;
+      String? mergeWarning;
+      try {
+        final merged = await MergeEngine.instance.syncAndMergeFromOtherDevices();
+        inserted = merged.inserted;
+        updated = merged.updated;
+        await markRemoteBackupSynced();
+      } catch (e) {
+        mergeWarning = e.toString();
+      }
 
-    // Always sync all users' profiles across Windows/macOS/Android/iOS even with 0 records!
-    final userCount = await AuditLogService.instance.syncUsersDirectoryWithDrive();
+      // Always sync all users' profiles across Windows/macOS/Android/iOS even with 0 records!
+      final userCount = await AuditLogService.instance.syncUsersDirectoryWithDrive();
 
-    // Only upload business backup if local records > 0 AND data actually changed!
-    final didBackup = await runBackupIfChanged(reason: reason);
-    final summary =
-        'Synced $userCount user/device(s) • Merged +$inserted new, ~$updated updated • '
-        '${didBackup ? "New changes backed up!" : "Backup up to date."}';
-    statusNotifier.value = summary;
-    _addNotice('Sync & Merge Complete', summary, isSuccess: true);
-    return summary;
+      // Only upload business backup if local records > 0 AND data actually changed!
+      final didBackup = await runBackupIfChanged(reason: reason);
+      final summary =
+          'Synced $userCount user/device(s) • Merged +$inserted new, ~$updated updated • '
+          '${didBackup ? "New changes backed up!" : "Backup up to date."}'
+          '${mergeWarning != null ? " (Merge note: $mergeWarning)" : ""}';
+      statusNotifier.value = summary;
+      _addNotice('Sync & Merge Complete', summary, isSuccess: mergeWarning == null);
+      return summary;
+    } finally {
+      isSyncingNotifier.value = false;
+    }
   }
 
   /// Smart backup:
@@ -393,6 +480,7 @@ class AutoBackupScheduler {
 
       if (!force && lastFp != null && lastFp == currentFp) {
         hasPendingChangesNotifier.value = false;
+        pendingBackupCountNotifier.value = 0;
         final msg = '$reason: Already backed up — koi naya change nahi (0 Drive API calls).';
         statusNotifier.value = msg;
         _addNotice('Up to Date (Skipped)', msg);
@@ -469,6 +557,7 @@ class AutoBackupScheduler {
       await _writeSetting(_kLastBackupAt, nowIso);
       lastBackupAtNotifier.value = nowIso;
       hasPendingChangesNotifier.value = false;
+      pendingBackupCountNotifier.value = 0;
 
       final okMsg = signedIn
           ? 'Backup verified & uploaded to Google Drive!'

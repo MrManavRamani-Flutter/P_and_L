@@ -37,6 +37,20 @@ class MergeEngine {
     final allDevices = await GoogleDriveService.instance.listDeviceSyncFolders();
     final otherDevices = allDevices.where((d) => d != myFolder).toList();
 
+    // If local DB is completely empty (e.g. fresh reinstall on same device),
+    // also allow restoring from this device's own latest Drive snapshot.
+    final liveDb = await AppDatabase.instance.database;
+    var localCount = 0;
+    for (final t in const ['skus', 'stock_movements', 'portal_sales', 'silai_programs', 'emb_programs']) {
+      try {
+        final r = await liveDb.rawQuery('SELECT COUNT(*) AS cnt FROM $t');
+        localCount += (r.first['cnt'] as num?)?.toInt() ?? 0;
+      } catch (_) {}
+    }
+    final targetDevices = (localCount == 0 && allDevices.contains(myFolder))
+        ? [...otherDevices, myFolder]
+        : otherDevices;
+
     final baseDir = await AppDatabase.instance.getAppStorageDir();
     final tempDir = Directory(p.join(baseDir.path, 'temp_sync'));
     if (!await tempDir.exists()) await tempDir.create(recursive: true);
@@ -45,7 +59,7 @@ class MergeEngine {
     int updated = 0;
     int conflicts = 0;
 
-    for (final otherDevice in otherDevices) {
+    for (final otherDevice in targetDevices) {
       final files = await GoogleDriveService.instance.listFilesInPath([
         GoogleDriveConfig.deviceSyncFolder,
         otherDevice,
@@ -76,6 +90,44 @@ class MergeEngine {
     return MergeSummary(inserted: inserted, updated: updated, conflicts: conflicts);
   }
 
+  /// Lightweight READ-ONLY check: returns ALL remote `.db` backups uploaded
+  /// after [sinceIsoUtc] (used for live Restore count & guided step-by-step UI).
+  Future<List<RemoteBackupNotice>> listPendingRemoteUploads({
+    String? sinceIsoUtc,
+    bool includeOwnIfLocalEmpty = false,
+  }) async {
+    final myFolder = DeviceInfoUtils.driveSyncFolderName;
+    final allDevices = await GoogleDriveService.instance.listDeviceSyncFolders();
+    final targets = allDevices.where((d) => d != myFolder).toList();
+    if (includeOwnIfLocalEmpty && allDevices.contains(myFolder)) {
+      targets.add(myFolder);
+    }
+
+    final savedDt = sinceIsoUtc == null ? null : DateTime.tryParse(sinceIsoUtc)?.toUtc();
+    final pending = <RemoteBackupNotice>[];
+    for (final dev in targets) {
+      final files = await GoogleDriveService.instance.listFilesInPath([
+        GoogleDriveConfig.deviceSyncFolder,
+        dev,
+      ]);
+      final dbFiles = files.where((f) => (f.name ?? '').endsWith('.db')).toList();
+      if (dbFiles.isEmpty) continue;
+      final latest = dbFiles.first;
+      final mod = latest.modifiedTime?.toUtc();
+      if (mod == null) continue;
+      if (savedDt != null && !mod.isAfter(savedDt)) continue;
+      pending.add(
+        RemoteBackupNotice(
+          deviceName: dev,
+          fileName: latest.name ?? 'backup.db',
+          modifiedTime: mod,
+        ),
+      );
+    }
+    pending.sort((a, b) => b.modifiedTime.compareTo(a.modifiedTime));
+    return pending;
+  }
+
   /// Lightweight READ-ONLY check: returns the newest `.db` backup uploaded by
   /// ANY OTHER device on Google Drive (never modifies local DB).
   Future<RemoteBackupNotice?> checkLatestRemoteUpload() async {
@@ -83,8 +135,22 @@ class MergeEngine {
     final allDevices = await GoogleDriveService.instance.listDeviceSyncFolders();
     final otherDevices = allDevices.where((d) => d != myFolder).toList();
 
+    // If local DB is completely empty (e.g. fresh reinstall on same device),
+    // also allow restoring from this device's own latest Drive snapshot.
+    final liveDb = await AppDatabase.instance.database;
+    var localCount = 0;
+    for (final t in const ['skus', 'stock_movements', 'portal_sales', 'silai_programs', 'emb_programs']) {
+      try {
+        final r = await liveDb.rawQuery('SELECT COUNT(*) AS cnt FROM $t');
+        localCount += (r.first['cnt'] as num?)?.toInt() ?? 0;
+      } catch (_) {}
+    }
+    final targetDevices = (localCount == 0 && allDevices.contains(myFolder))
+        ? [...otherDevices, myFolder]
+        : otherDevices;
+
     RemoteBackupNotice? newest;
-    for (final otherDevice in otherDevices) {
+    for (final otherDevice in targetDevices) {
       final files = await GoogleDriveService.instance.listFilesInPath([
         GoogleDriveConfig.deviceSyncFolder,
         otherDevice,

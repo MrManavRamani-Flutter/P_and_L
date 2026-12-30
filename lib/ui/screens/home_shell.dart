@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -241,6 +242,174 @@ class _HomeShellState extends State<HomeShell> {
           ),
           ValueListenableBuilder<bool>(
             valueListenable: AutoBackupScheduler.instance.connectedNotifier,
+            builder: (context, connected, _) {
+              if (!connected) return const SizedBox.shrink();
+              return ValueListenableBuilder<bool>(
+                valueListenable: AutoBackupScheduler.instance.isSyncingNotifier,
+                builder: (context, syncing, _) => ValueListenableBuilder<int>(
+                  valueListenable: AutoBackupScheduler.instance.pendingRestoreCountNotifier,
+                  builder: (context, restoreCount, _) => ValueListenableBuilder<int>(
+                    valueListenable: AutoBackupScheduler.instance.pendingBackupCountNotifier,
+                    builder: (context, backupCount, _) {
+                      if (restoreCount == 0 && backupCount == 0) {
+                        return const SizedBox.shrink();
+                      }
+                      final bothPending = restoreCount > 0 && backupCount > 0;
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (restoreCount > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(20),
+                                onTap: syncing
+                                    ? null
+                                    : () async {
+                                        try {
+                                          final msg = await AutoBackupScheduler.instance
+                                              .restoreFromDriveNow();
+                                          if (mounted) AppSnackbar.success(context, msg);
+                                        } catch (e) {
+                                          if (mounted) {
+                                            AppSnackbar.error(context, 'Restore failed: $e');
+                                          }
+                                        }
+                                      },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.info.withValues(alpha: 0.25),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                      color: const Color(0xFF93C5FD).withValues(alpha: 0.8),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (syncing)
+                                        const SizedBox(
+                                          width: 12,
+                                          height: 12,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Color(0xFF93C5FD),
+                                          ),
+                                        )
+                                      else
+                                        const Icon(
+                                          Icons.cloud_download_outlined,
+                                          size: 14,
+                                          color: Color(0xFF93C5FD),
+                                        ),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        bothPending
+                                            ? '1. Restore ($restoreCount)'
+                                            : 'Restore ($restoreCount)',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF93C5FD),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (backupCount > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(20),
+                                onTap: syncing
+                                    ? null
+                                    : () async {
+                                        try {
+                                          final ok = await AutoBackupScheduler.instance
+                                              .runBackupIfChanged(
+                                            reason: 'Quick Top Bar Backup',
+                                          );
+                                          if (mounted) {
+                                            if (ok) {
+                                              AppSnackbar.success(
+                                                context,
+                                                'Backup uploaded to Google Drive!',
+                                              );
+                                            } else {
+                                              AppSnackbar.info(
+                                                context,
+                                                AutoBackupScheduler.instance.statusNotifier.value,
+                                              );
+                                            }
+                                          }
+                                        } catch (e) {
+                                          if (mounted) {
+                                            AppSnackbar.error(context, 'Backup failed: $e');
+                                          }
+                                        }
+                                      },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.warning.withValues(alpha: 0.25),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                      color: const Color(0xFFFCD34D).withValues(alpha: 0.85),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (syncing)
+                                        const SizedBox(
+                                          width: 12,
+                                          height: 12,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Color(0xFFFCD34D),
+                                          ),
+                                        )
+                                      else
+                                        const Icon(
+                                          Icons.cloud_upload_outlined,
+                                          size: 14,
+                                          color: Color(0xFFFCD34D),
+                                        ),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        bothPending
+                                            ? '2. Backup ($backupCount)'
+                                            : 'Backup ($backupCount)',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFFFCD34D),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+          ValueListenableBuilder<bool>(
+            valueListenable: AutoBackupScheduler.instance.connectedNotifier,
             builder: (context, connected, _) => Padding(
               padding: const EdgeInsets.only(right: 6),
               child: InkWell(
@@ -284,34 +453,62 @@ class _HomeShellState extends State<HomeShell> {
           ),
           ValueListenableBuilder<bool>(
             valueListenable: AutoBackupScheduler.instance.connectedNotifier,
-            builder: (context, connected, _) => ValueListenableBuilder<String?>(
-              valueListenable: AutoBackupScheduler.instance.remoteUpdateNotifier,
-              builder: (context, remoteNotice, _) {
-                final showDot = !connected || remoteNotice != null;
-                return IconButton(
-                  tooltip: 'Backup Notifications',
-                  onPressed: _showBackupNotificationsDialog,
-                  icon: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      const Icon(Icons.notifications_outlined),
-                      if (showDot)
-                        Positioned(
-                          right: -1,
-                          top: -1,
-                          child: Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: remoteNotice != null ? AppColors.profit : AppColors.warning,
-                              shape: BoxShape.circle,
+            builder: (context, connected, _) => ValueListenableBuilder<int>(
+              valueListenable: AutoBackupScheduler.instance.pendingRestoreCountNotifier,
+              builder: (context, restoreCount, _) => ValueListenableBuilder<int>(
+                valueListenable: AutoBackupScheduler.instance.pendingBackupCountNotifier,
+                builder: (context, backupCount, _) {
+                  final totalBadge = connected ? (restoreCount + backupCount) : 0;
+                  final showDot = !connected;
+                  return IconButton(
+                    tooltip: connected
+                        ? 'Backup Notifications ($backupCount backup, $restoreCount restore)'
+                        : 'Backup Notifications (Drive Offline)',
+                    onPressed: _showBackupNotificationsDialog,
+                    icon: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        const Icon(Icons.notifications_outlined),
+                        if (totalBadge > 0)
+                          Positioned(
+                            right: -6,
+                            top: -5,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                              constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                              decoration: BoxDecoration(
+                                color: restoreCount > 0 ? AppColors.info : AppColors.warning,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                totalBadge > 99 ? '99+' : '$totalBadge',
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          )
+                        else if (showDot)
+                          Positioned(
+                            right: -1,
+                            top: -1,
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              decoration: const BoxDecoration(
+                                color: AppColors.warning,
+                                shape: BoxShape.circle,
+                              ),
                             ),
                           ),
-                        ),
-                    ],
-                  ),
-                );
-              },
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
           ),
           ValueListenableBuilder<bool>(
@@ -344,8 +541,10 @@ class _HomeShellState extends State<HomeShell> {
                         labelType: NavigationRailLabelType.all,
                         minWidth: 92,
                         groupAlignment: -0.95,
-                        onDestinationSelected: (i) =>
-                            setState(() => _selectedIndex = i),
+                        onDestinationSelected: (i) {
+                          setState(() => _selectedIndex = i);
+                          unawaited(AutoBackupScheduler.instance.refreshLocalChangeCount());
+                        },
                         destinations: _destinations
                             .map((d) => NavigationRailDestination(
                                   icon: d.icon,

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../services/backup/auto_backup_scheduler.dart';
+import '../../services/backup/merge_engine.dart';
 import '../widgets/widgets.dart';
 
 /// Clean, full-screen Backup Status & Notifications Center
@@ -56,14 +57,20 @@ class BackupNotificationsScreen extends StatelessWidget {
             },
           ),
           ValueListenableBuilder<bool>(
-            valueListenable: sched.hasPendingChangesNotifier,
-            builder: (_, hasChanges, __) => AppPrimaryButton(
-              label: hasChanges ? 'Backup Now' : 'Up to Date',
-              icon: hasChanges ? Icons.backup_outlined : Icons.check_circle_outline,
-              onPressed: hasChanges
-                  ? () => sched.runBackupIfChanged(reason: 'Notification Center Backup')
-                  : null,
-            ),
+            valueListenable: sched.connectedNotifier,
+            builder: (_, connected, __) {
+              if (!connected) return const SizedBox.shrink();
+              return ValueListenableBuilder<int>(
+                valueListenable: sched.pendingBackupCountNotifier,
+                builder: (_, backupCount, __) => AppPrimaryButton(
+                  label: backupCount > 0 ? 'Backup Now ($backupCount)' : 'Up to Date',
+                  icon: backupCount > 0 ? Icons.backup_outlined : Icons.check_circle_outline,
+                  onPressed: backupCount > 0
+                      ? () => sched.runBackupIfChanged(reason: 'Notification Center Backup')
+                      : null,
+                ),
+              );
+            },
           ),
         ],
         children: [
@@ -92,39 +99,202 @@ class BackupNotificationsScreen extends StatelessWidget {
                 ),
               ),
               ValueListenableBuilder<int>(
-                valueListenable: sched.intervalHoursNotifier,
-                builder: (_, hrs, __) => SummaryCard(
-                  title: 'Auto-Backup',
-                  value: hrs == 0 ? 'Manual' : 'Every ${hrs}h',
-                  subtitle: 'Smart change check ON',
-                  accentColor: hrs == 0 ? AppColors.slateSecondary : AppColors.info,
-                  icon: Icons.schedule_outlined,
+                valueListenable: sched.pendingBackupCountNotifier,
+                builder: (_, backupCount, __) => SummaryCard(
+                  title: 'Pending Backup',
+                  value: backupCount > 0 ? '$backupCount' : '0',
+                  subtitle: backupCount > 0
+                      ? '$backupCount change(s) ready to upload'
+                      : 'All local changes backed up',
+                  accentColor: backupCount > 0 ? AppColors.warning : AppColors.profit,
+                  icon: backupCount > 0 ? Icons.cloud_upload_outlined : Icons.verified_outlined,
                 ),
               ),
-              ValueListenableBuilder<bool>(
-                valueListenable: sched.hasPendingChangesNotifier,
-                builder: (_, hasChanges, __) => SummaryCard(
-                  title: 'Local Changes',
-                  value: hasChanges ? 'Pending' : 'Up to Date',
-                  subtitle: hasChanges ? 'Ready to backup' : 'No new changes',
-                  accentColor: hasChanges ? AppColors.warning : AppColors.profit,
-                  icon: hasChanges ? Icons.sync_problem_outlined : Icons.verified_outlined,
+              ValueListenableBuilder<int>(
+                valueListenable: sched.pendingRestoreCountNotifier,
+                builder: (_, restoreCount, __) => SummaryCard(
+                  title: 'Pending Restore',
+                  value: restoreCount > 0 ? '$restoreCount' : '0',
+                  subtitle: restoreCount > 0
+                      ? '$restoreCount device update(s) on Drive'
+                      : 'No remote updates waiting',
+                  accentColor: restoreCount > 0 ? AppColors.info : AppColors.profit,
+                  icon: restoreCount > 0 ? Icons.cloud_download_outlined : Icons.check_circle_outline,
                 ),
               ),
             ],
           ),
           const SizedBox(height: AppSpacing.lg),
-          ValueListenableBuilder<String?>(
-            valueListenable: sched.remoteUpdateNotifier,
-            builder: (_, notice, __) {
-              if (notice == null) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-                child: AppInfoBanner(
-                  title: 'New Backup Available From Another Device!',
-                  message: notice,
-                  tone: AppStatusTone.success,
-                  icon: Icons.notifications_active_outlined,
+          ValueListenableBuilder<bool>(
+            valueListenable: sched.connectedNotifier,
+            builder: (ctx, connected, _) {
+              if (!connected) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+                  child: AppInfoBanner(
+                    title: 'Google Drive Connected Nahi Hai',
+                    message:
+                        'Direct Backup aur Restore buttons tabhi dikhenge jab Google Drive connected ho. Settings → Drive se connect karein.',
+                    tone: AppStatusTone.warning,
+                    icon: Icons.cloud_off_outlined,
+                  ),
+                );
+              }
+              return ValueListenableBuilder<bool>(
+                valueListenable: sched.isSyncingNotifier,
+                builder: (_, syncing, __) => ValueListenableBuilder<int>(
+                  valueListenable: sched.pendingRestoreCountNotifier,
+                  builder: (_, restoreCount, __) => ValueListenableBuilder<int>(
+                    valueListenable: sched.pendingBackupCountNotifier,
+                    builder: (_, backupCount, __) {
+                      if (restoreCount == 0 && backupCount == 0) {
+                        return const SizedBox.shrink();
+                      }
+                      final both = restoreCount > 0 && backupCount > 0;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+                        child: AppSectionCard(
+                          title: both
+                              ? 'Action Order: Pehle Restore, Phir Backup'
+                              : restoreCount > 0
+                                  ? 'Restore Available ($restoreCount)'
+                                  : 'Backup Pending ($backupCount changes)',
+                          subtitle: both
+                              ? '1) Pehle doosre devices ka data Restore karein, 2) Phir apne $backupCount local changes Backup karein.'
+                              : restoreCount > 0
+                                  ? 'Google Drive par naya data available hai — seedha yahan se Restore karein.'
+                                  : 'Aapne $backupCount record(s) add/update/delete kiye hain — Backup lena baaki hai.',
+                          icon: Icons.sync_alt_outlined,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (restoreCount > 0)
+                                ValueListenableBuilder<List<RemoteBackupNotice>>(
+                                  valueListenable: sched.pendingRemoteListNotifier,
+                                  builder: (_, list, __) {
+                                    if (list.isEmpty) return const SizedBox.shrink();
+                                    return Padding(
+                                      padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: list
+                                            .map(
+                                              (r) => Padding(
+                                                padding: const EdgeInsets.only(bottom: 4),
+                                                child: Text(
+                                                  '• ${r.deviceName} (${r.fileName}) — ${DateFormat('dd MMM, hh:mm a').format(r.modifiedTime.toLocal())}',
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                                                  ),
+                                                ),
+                                              ),
+                                            )
+                                            .toList(),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              Wrap(
+                                spacing: AppSpacing.sm,
+                                runSpacing: AppSpacing.sm,
+                                children: [
+                                  if (restoreCount > 0)
+                                    AppPrimaryButton(
+                                      label: both
+                                          ? 'Step 1: Restore ($restoreCount)'
+                                          : 'Restore Now ($restoreCount)',
+                                      icon: Icons.cloud_download_outlined,
+                                      isLoading: syncing,
+                                      onPressed: syncing
+                                          ? null
+                                          : () async {
+                                              try {
+                                                final msg = await sched.restoreFromDriveNow();
+                                                if (ctx.mounted) AppSnackbar.success(ctx, msg);
+                                              } catch (e) {
+                                                if (ctx.mounted) {
+                                                  AppSnackbar.error(ctx, 'Restore failed: $e');
+                                                }
+                                              }
+                                            },
+                                    ),
+                                  if (backupCount > 0)
+                                    both
+                                        ? AppSecondaryButton(
+                                            label: 'Step 2: Backup ($backupCount)',
+                                            icon: Icons.cloud_upload_outlined,
+                                            onPressed: syncing
+                                                ? null
+                                                : () async {
+                                                    try {
+                                                      final ok = await sched.runBackupIfChanged(
+                                                        reason: 'Notification Center Step 2 Backup',
+                                                      );
+                                                      if (ctx.mounted && ok) {
+                                                        AppSnackbar.success(
+                                                          ctx,
+                                                          'Backup uploaded to Google Drive!',
+                                                        );
+                                                      }
+                                                    } catch (e) {
+                                                      if (ctx.mounted) {
+                                                        AppSnackbar.error(ctx, 'Backup failed: $e');
+                                                      }
+                                                    }
+                                                  },
+                                          )
+                                        : AppPrimaryButton(
+                                            label: 'Backup Now ($backupCount)',
+                                            icon: Icons.cloud_upload_outlined,
+                                            isLoading: syncing,
+                                            onPressed: syncing
+                                                ? null
+                                                : () async {
+                                                    try {
+                                                      final ok = await sched.runBackupIfChanged(
+                                                        reason: 'Notification Center Backup',
+                                                      );
+                                                      if (ctx.mounted && ok) {
+                                                        AppSnackbar.success(
+                                                          ctx,
+                                                          'Backup uploaded to Google Drive!',
+                                                        );
+                                                      }
+                                                    } catch (e) {
+                                                      if (ctx.mounted) {
+                                                        AppSnackbar.error(ctx, 'Backup failed: $e');
+                                                      }
+                                                    }
+                                                  },
+                                          ),
+                                  if (both)
+                                    AppSecondaryButton(
+                                      label: 'Auto Run 1 → 2 (Sync All)',
+                                      icon: Icons.auto_fix_high_outlined,
+                                      onPressed: syncing
+                                          ? null
+                                          : () async {
+                                              try {
+                                                final msg = await sched.syncAllNow(
+                                                  reason: 'Guided Step 1->2 Sync',
+                                                );
+                                                if (ctx.mounted) AppSnackbar.success(ctx, msg);
+                                              } catch (e) {
+                                                if (ctx.mounted) {
+                                                  AppSnackbar.error(ctx, 'Sync failed: $e');
+                                                }
+                                              }
+                                            },
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 ),
               );
             },
