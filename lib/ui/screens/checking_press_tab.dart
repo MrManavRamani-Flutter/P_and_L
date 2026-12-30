@@ -213,6 +213,7 @@ class _CheckingPressTabState extends State<CheckingPressTab> {
         partyName: item.partyName,
         issueDate: item.issueDate,
         notes: item.notes,
+        context: context,
         items: [
           ChallanPdfItem(
             sku: item.skuCode,

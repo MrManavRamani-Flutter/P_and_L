@@ -189,6 +189,7 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
                         partyName: 'Production / Supplier',
                         issueDate: DateTime.now().toIso8601String().substring(0, 10),
                         notes: 'Generated from Lead Days × Avg Sale/Day',
+                        context: context,
                         items: reorderRows
                             .map((r) => ChallanPdfItem(
                                   sku: r.sku.skuCode,

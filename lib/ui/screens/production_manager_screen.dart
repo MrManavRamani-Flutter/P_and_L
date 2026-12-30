@@ -115,6 +115,126 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
     String fileName,
   ) async {
     try {
+      final fabrics = _list('fabrics');
+      final plans = _list('plans');
+      final jobs = _list('jobs');
+      final damages = _list('damages');
+
+      final lower = fileName.toLowerCase();
+      final selected = await AppExportPreviewDialog.show(
+        context,
+        title: 'PDF Preview — $fileName',
+        exportButtonLabel: 'Save PDF',
+        fields: const [
+          ExportFieldOption(key: 'header', label: 'Header & Metadata'),
+          ExportFieldOption(key: 'main', label: 'Main Data Table'),
+          ExportFieldOption(key: 'totals', label: 'Totals & Summary'),
+          ExportFieldOption(key: 'sign', label: 'Sign & Stamp'),
+        ],
+        buildPreview: (enabled) {
+          if (lower.contains('fabric-report')) {
+            final usage = _svc.computeAllFabricUsage(_state);
+            return ExportPreviewTableData(
+              subtitle: 'OM MAVTAR Fabric Report • ${fabrics.length} fabrics',
+              headers: ['Fabric', 'Party', 'Date', 'Total m', 'Used m', 'Dam m', 'Avail m'],
+              rows: fabrics.map((f) {
+                final id = '${f['id']}';
+                final t = _svc.fabricTotalMeters(f);
+                final u = usage[id]?.used ?? 0;
+                final d = usage[id]?.damaged ?? 0;
+                final av = _svc.n2(t - u - d);
+                return ['${f['name']}', '${f['party']}', '${f['date']}', '$t', '$u', '$d', '$av'];
+              }).toList(),
+              footerSummary: enabled.contains('totals')
+                  ? 'Total Fabrics: ${fabrics.length} rolls'
+                  : null,
+            );
+          }
+          if (lower.contains('fabric-return')) {
+            return ExportPreviewTableData(
+              subtitle: 'Damaged Fabric & Return Report • ${damages.length} entries',
+              headers: ['Challan', 'Date', 'Fabric', 'Party', 'Meters', 'Reason', 'Status'],
+              rows: damages.map((d) => [
+                '#${d['cn'] ?? '-'}',
+                '${d['d'] ?? d['date'] ?? ''}',
+                _fabricName(d['fab']),
+                '${d['party'] ?? ''}',
+                '${d['m'] ?? 0}',
+                '${d['reason'] ?? ''}',
+                '${d['st'] ?? d['status'] ?? 'Pending'}',
+              ]).toList(),
+              footerSummary: enabled.contains('totals')
+                  ? 'Total Entries: ${damages.length}'
+                  : null,
+            );
+          }
+          if (lower.contains('warehouse')) {
+            final wh = jobs.where((j) {
+              final st = '${j['stage'] ?? ''}'.toLowerCase();
+              return (st == 'embroidery' || st == 'dyeing') && _svc.jobReceivedPcs(j) > 0;
+            }).toList();
+            return ExportPreviewTableData(
+              subtitle: 'At Warehouse Report • ${wh.length} items waiting for Stitching',
+              headers: ['Program', 'Process', 'Part', 'At Warehouse Pcs', 'Waiting For'],
+              rows: wh.map((j) => [
+                '#${j['plan'] ?? ''}',
+                '${j['stage']} received',
+                '${j['part'] ?? ''}',
+                _svc.jobReceivedPcs(j).toStringAsFixed(0),
+                'Stitching',
+              ]).toList(),
+            );
+          }
+          if (lower.contains('short')) {
+            return ExportPreviewTableData(
+              subtitle: 'Short Pcs & Fabric Pending Report',
+              headers: ['Challan', 'Plan', 'Party', 'Process', 'Sent', 'Recd', 'Short', 'Pend'],
+              rows: jobs.map((j) => [
+                '#${j['ch']}',
+                '#${j['plan']}',
+                '${j['vendor'] ?? j['party'] ?? ''}',
+                '${j['stage']}',
+                '${j['pcs']}',
+                _svc.jobReceivedPcs(j).toStringAsFixed(0),
+                _svc.jobShortPcs(j).toStringAsFixed(0),
+                _svc.jobPendingPcs(j).toStringAsFixed(0),
+              ]).toList(),
+            );
+          }
+          if (lower.contains('production-') || lower.contains('program-')) {
+            return ExportPreviewTableData(
+              subtitle: 'Program / Production Report • ${plans.length} plans • ${jobs.length} challans',
+              headers: ['Challan', 'Plan', 'Process', 'Part', 'Party', 'Sent', 'Recd', 'Pend'],
+              rows: jobs.map((j) => [
+                '#${j['ch']}',
+                '#${j['plan']}',
+                '${j['stage']}',
+                '${j['part']}',
+                '${j['vendor'] ?? j['party'] ?? ''}',
+                '${j['pcs']}',
+                _svc.jobReceivedPcs(j).toStringAsFixed(0),
+                _svc.jobPendingPcs(j).toStringAsFixed(0),
+              ]).toList(),
+            );
+          }
+          return ExportPreviewTableData(
+            subtitle: 'Challan / Report Preview — $fileName',
+            headers: ['Challan', 'Plan', 'Process', 'Part', 'Party', 'Pcs', 'Meters', 'Recd'],
+            rows: jobs.map((j) => [
+              '#${j['ch']}',
+              '#${j['plan']}',
+              '${j['stage']}',
+              '${j['part']}',
+              '${j['vendor'] ?? j['party'] ?? ''}',
+              '${j['pcs']}',
+              '${j['m'] ?? 0}',
+              _svc.jobReceivedPcs(j).toStringAsFixed(0),
+            ]).toList(),
+          );
+        },
+      );
+      if (selected == null) return;
+
       final bytes = await buildBytes();
       final saved = await PdfProductionReportsService.instance.savePdfBytes(bytes, fileName);
       if (saved != null && mounted) {
@@ -144,39 +264,98 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
     return ok == true;
   }
 
-  Future<void> _exportJsonBackup() async {
+  Future<void> _exportExcelWithPreview() async {
     try {
+      final fabrics = _list('fabrics');
+      final plans = _list('plans');
+      final jobs = _list('jobs');
+      final damages = _list('damages');
+
+      final selected = await AppExportPreviewDialog.show(
+        context,
+        title: 'Preview Production Excel Export (.xlsx)',
+        exportButtonLabel: 'Save Excel (.xlsx)',
+        fields: const [
+          ExportFieldOption(key: 'fabrics', label: 'Fabrics Sheet'),
+          ExportFieldOption(key: 'plans', label: 'Plans Sheet'),
+          ExportFieldOption(key: 'jobs', label: 'Job Work Sheet'),
+          ExportFieldOption(key: 'damages', label: 'Return & Damage Sheet'),
+        ],
+        buildPreview: (enabled) {
+          final rows = <List<String>>[];
+          if (enabled.contains('fabrics')) {
+            for (final f in fabrics.take(25)) {
+              rows.add(['Fabrics', '${f['name']}', '${f['party']}', '${_svc.fabricTotalMeters(f)} m', '${f['date']}']);
+            }
+          }
+          if (enabled.contains('plans')) {
+            for (final p in plans.take(25)) {
+              rows.add(['Plans', 'Plan #${p['no']}', _fabricName(p['fab']), '${_svc.planTotalPcs(p).toStringAsFixed(0)} pcs', '${p['date']}']);
+            }
+          }
+          if (enabled.contains('jobs')) {
+            for (final j in jobs.take(25)) {
+              rows.add(['Job Work', '#${j['ch']} (${j['stage']})', '${j['vendor'] ?? j['party'] ?? ''}', '${j['pcs']} pcs', '${j['date']}']);
+            }
+          }
+          if (enabled.contains('damages')) {
+            for (final d in damages.take(25)) {
+              rows.add(['Return/Damage', '#${d['cn'] ?? '-'}', _fabricName(d['fab']), '${d['m']} m', '${d['st'] ?? d['status'] ?? ''}']);
+            }
+          }
+          return ExportPreviewTableData(
+            subtitle: 'Select sheets to include in Excel workbook (${enabled.length} sheet(s) selected)',
+            headers: ['Sheet', 'Item / No.', 'Party / Fabric', 'Qty / Meters', 'Date / Status'],
+            rows: rows,
+            footerSummary: 'Summary: ${fabrics.length} Fabrics • ${plans.length} Plans • ${jobs.length} Jobs • ${damages.length} Damages',
+          );
+        },
+      );
+      if (selected == null) return;
+
       final dateStr = AppDateUtils.toIsoDate(DateTime.now());
-      final fileName = 'OM_MAVTAR_Production_$dateStr.json';
+      final fileName = 'OM_MAVTAR_Production_$dateStr.xlsx';
       final loc = await getSaveLocation(
         suggestedName: fileName,
         acceptedTypeGroups: const [
-          XTypeGroup(label: 'Production Manager JSON', extensions: ['json']),
+          XTypeGroup(label: 'Excel Workbook', extensions: ['xlsx']),
         ],
       );
       if (loc == null) return;
-      final bytes = Uint8List.fromList(utf8.encode(_svc.exportJsonString(_state)));
-      final xfile = XFile.fromData(bytes, name: fileName, mimeType: 'application/json');
+      final bytes = _svc.exportToExcelBytes(_state, includedSheets: selected);
+      final xfile = XFile.fromData(
+        bytes,
+        name: fileName,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
       await xfile.saveTo(loc.path);
-      if (mounted) AppSnackbar.success(context, 'Exported backup: $fileName');
+      if (mounted) AppSnackbar.success(context, 'Exported Excel: $fileName');
     } catch (e) {
-      if (mounted) AppSnackbar.error(context, 'Export failed: $e');
+      if (mounted) AppSnackbar.error(context, 'Excel export failed: $e');
     }
   }
 
-  Future<void> _importHtmlJsonBackup() async {
+  Future<void> _importExcelOrBackup() async {
     final file = await openFile(
       acceptedTypeGroups: const [
-        XTypeGroup(label: 'Production Manager JSON', extensions: ['json']),
+        XTypeGroup(label: 'Production Excel / Backup', extensions: ['xlsx', 'json']),
       ],
     );
     if (file == null) return;
     try {
-      final raw = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      if (raw['fabrics'] is! List || raw['plans'] is! List || raw['jobs'] is! List) {
-        if (mounted) AppSnackbar.error(context, 'Invalid Production Manager JSON backup.');
-        return;
+      Map<String, dynamic> nextState;
+      if (file.name.toLowerCase().endsWith('.xlsx')) {
+        final bytes = await file.readAsBytes();
+        nextState = _svc.importFromExcelBytes(bytes);
+      } else {
+        final raw = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+        if (raw['fabrics'] is! List || raw['plans'] is! List || raw['jobs'] is! List) {
+          if (mounted) AppSnackbar.error(context, 'Invalid Production backup file.');
+          return;
+        }
+        nextState = _svc.normalizeState(raw);
       }
+
       final hasExisting = _list('fabrics').isNotEmpty || _list('plans').isNotEmpty || _list('jobs').isNotEmpty;
       if (hasExisting && mounted) {
         final ok = await showDialog<bool>(
@@ -186,10 +365,10 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
             content: Text(
               'Importing "${file.name}" will replace current Fabrics (${_list('fabrics').length}), '
               'Plans (${_list('plans').length}) & Jobs (${_list('jobs').length}) with:\n\n'
-              '• Fabrics: ${(raw['fabrics'] as List).length}\n'
-              '• Plans: ${(raw['plans'] as List).length}\n'
-              '• Jobs: ${(raw['jobs'] as List).length}\n'
-              '• Damages: ${((raw['damages'] as List?) ?? const []).length}',
+              '• Fabrics: ${(nextState['fabrics'] as List).length}\n'
+              '• Plans: ${(nextState['plans'] as List).length}\n'
+              '• Jobs: ${(nextState['jobs'] as List).length}\n'
+              '• Damages: ${((nextState['damages'] as List?) ?? const []).length}',
             ),
             actions: [
               TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
@@ -199,8 +378,8 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
         );
         if (ok != true) return;
       }
-      _state = _svc.normalizeState(raw);
-      await _save('CREATE', 'Imported Production Manager JSON backup (${file.name})');
+      _state = nextState;
+      await _save('CREATE', 'Imported Production data (${file.name})');
       if (mounted) AppSnackbar.success(context, 'Imported "${file.name}" successfully!');
     } catch (e) {
       if (mounted) AppSnackbar.error(context, 'Import failed: $e');
@@ -1243,14 +1422,14 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                   subtitle: 'Fabric • Planning • Job Work • Returns — synced automatically with Google Drive',
                   actions: [
                     AppSecondaryButton(
-                      label: 'Export JSON',
-                      icon: Icons.download_outlined,
-                      onPressed: _exportJsonBackup,
+                      label: 'Export Excel',
+                      icon: Icons.table_view_outlined,
+                      onPressed: _exportExcelWithPreview,
                     ),
                     AppSecondaryButton(
-                      label: 'Import JSON',
+                      label: 'Import Excel',
                       icon: Icons.upload_file_outlined,
-                      onPressed: _importHtmlJsonBackup,
+                      onPressed: _importExcelOrBackup,
                     ),
                   ],
                   children: [

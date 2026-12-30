@@ -749,6 +749,7 @@ class _SilaiScreenState extends State<SilaiScreen> {
                           partyName: p.partyName,
                           issueDate: p.givenDate,
                           notes: p.notes ?? '',
+                          context: context,
                           items: [
                             ChallanPdfItem(
                               sku: p.skuCode,

@@ -499,12 +499,42 @@ class _DataPreviewScreenState extends State<DataPreviewScreen> {
   }
 
   Future<void> _exportExcel() async {
-    final sheets = _buildSelectedSheets();
-    final totalRows = sheets.fold<int>(0, (s, x) => s + x.rows.length);
+    final allSheets = _buildSelectedSheets();
+    final totalRows = allSheets.fold<int>(0, (s, x) => s + x.rows.length);
     if (totalRows == 0) {
       AppSnackbar.warning(context, 'No matching rows to export. Adjust filters.');
       return;
     }
+
+    final selectedNames = await AppExportPreviewDialog.show(
+      context,
+      title: 'Excel Export Preview (${allSheets.length} sheet(s))',
+      exportButtonLabel: 'Save Excel (.xlsx)',
+      fields: allSheets
+          .map((s) => ExportFieldOption(key: s.sheetName, label: '${s.sheetName} (${s.rows.length})'))
+          .toList(),
+      buildPreview: (enabled) {
+        final chosen = allSheets.where((s) => enabled.contains(s.sheetName)).toList();
+        final first = chosen.isNotEmpty ? chosen.first : null;
+        final previewRows = <List<String>>[];
+        if (first != null) {
+          for (final r in first.rows.take(40)) {
+            previewRows.add(r.take(8).toList());
+          }
+        }
+        final selCount = chosen.fold<int>(0, (s, x) => s + x.rows.length);
+        return ExportPreviewTableData(
+          subtitle: first != null
+              ? 'Previewing "${first.sheetName}" (first ${first.headers.take(8).length} cols) • ${chosen.length} sheet(s) selected'
+              : 'Select at least 1 sheet',
+          headers: first != null ? first.headers.take(8).toList() : const [],
+          rows: previewRows,
+          footerSummary: 'Total Rows to Export: $selCount across ${chosen.length} sheet(s)',
+        );
+      },
+    );
+    if (selectedNames == null || !mounted) return;
+    final sheets = allSheets.where((s) => selectedNames.contains(s.sheetName)).toList();
 
     setState(() => _exporting = true);
     try {

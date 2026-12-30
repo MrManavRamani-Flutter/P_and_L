@@ -429,6 +429,7 @@ class _EmbScreenState extends State<EmbScreen> {
                           partyName: e.poNo.isNotEmpty ? 'PO #${e.poNo}' : 'EMB Karigar',
                           issueDate: e.issueDate,
                           notes: e.remark ?? '',
+                          context: context,
                           items: [
                             ChallanPdfItem(
                               sku: e.skuCode,

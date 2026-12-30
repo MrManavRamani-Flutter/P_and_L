@@ -1,10 +1,12 @@
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/utils/date_utils.dart';
+import '../../ui/widgets/app_export_preview_dialog.dart';
 import '../branding/app_branding_service.dart';
 
 class ChallanPdfItem {
@@ -36,7 +38,53 @@ class PdfChallanService {
     required String issueDate,
     required List<ChallanPdfItem> items,
     String notes = '',
+    BuildContext? context,
   }) async {
+    Set<String> enabled = {'sku', 'detail', 'given', 'received', 'pending'};
+    if (context != null) {
+      final chosen = await AppExportPreviewDialog.show(
+        context,
+        title: 'Challan Preview — #$challanNo ($stageTitle)',
+        exportButtonLabel: 'Save PDF',
+        fields: const [
+          ExportFieldOption(key: 'sku', label: 'SKU / Design'),
+          ExportFieldOption(key: 'detail', label: 'Process / Detail'),
+          ExportFieldOption(key: 'given', label: 'Given'),
+          ExportFieldOption(key: 'received', label: 'Received'),
+          ExportFieldOption(key: 'pending', label: 'Pending'),
+        ],
+        buildPreview: (cols) {
+          final headers = <String>[
+            if (cols.contains('sku')) 'SKU / Design',
+            if (cols.contains('detail')) 'Detail',
+            if (cols.contains('given')) 'Given',
+            if (cols.contains('received')) 'Received',
+            if (cols.contains('pending')) 'Pending',
+          ];
+          final rows = items
+              .map((it) => <String>[
+                    if (cols.contains('sku')) it.sku,
+                    if (cols.contains('detail')) it.detail,
+                    if (cols.contains('given')) '${it.givenQty}',
+                    if (cols.contains('received')) '${it.receivedQty}',
+                    if (cols.contains('pending')) '${it.pendingQty}',
+                  ])
+              .toList();
+          final totGiven = items.fold<int>(0, (s, i) => s + i.givenQty);
+          final totRecd = items.fold<int>(0, (s, i) => s + i.receivedQty);
+          final totPend = items.fold<int>(0, (s, i) => s + i.pendingQty);
+          return ExportPreviewTableData(
+            subtitle: 'Party: $partyName  •  Date: $issueDate  •  ${items.length} row(s)',
+            headers: headers,
+            rows: rows,
+            footerSummary: 'Total — Given: $totGiven  •  Received: $totRecd  •  Pending: $totPend',
+          );
+        },
+      );
+      if (chosen == null) return null;
+      enabled = chosen;
+    }
+
     final safeCh = challanNo.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
     final fileName = 'Challan_${safeCh}_${AppDateUtils.toIsoDate(DateTime.now())}.pdf';
     final loc = await getSaveLocation(
@@ -54,6 +102,7 @@ class PdfChallanService {
       issueDate: issueDate,
       items: items,
       notes: notes,
+      enabledColumns: enabled,
     );
     final xfile = XFile.fromData(bytes, name: fileName, mimeType: 'application/pdf');
     await xfile.saveTo(loc.path);
@@ -67,6 +116,7 @@ class PdfChallanService {
     required String issueDate,
     required List<ChallanPdfItem> items,
     String notes = '',
+    Set<String> enabledColumns = const {'sku', 'detail', 'given', 'received', 'pending'},
   }) async {
     final doc = pw.Document();
     final company = AppBrandingService.instance.currentAppName;
@@ -160,18 +210,32 @@ class PdfChallanService {
               headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10),
               cellStyle: const pw.TextStyle(fontSize: 10),
               cellAlignment: pw.Alignment.centerLeft,
-              headers: const ['#', 'SKU / Design', 'Part / Details', 'Given', 'Received', 'Pending'],
+              headers: [
+                '#',
+                if (enabledColumns.contains('sku')) 'SKU / Design',
+                if (enabledColumns.contains('detail')) 'Part / Details',
+                if (enabledColumns.contains('given')) 'Given',
+                if (enabledColumns.contains('received')) 'Received',
+                if (enabledColumns.contains('pending')) 'Pending',
+              ],
               data: [
                 for (var i = 0; i < items.length; i++)
                   [
                     '${i + 1}',
-                    items[i].sku,
-                    items[i].detail,
-                    '${items[i].givenQty}',
-                    '${items[i].receivedQty}',
-                    '${items[i].pendingQty}',
+                    if (enabledColumns.contains('sku')) items[i].sku,
+                    if (enabledColumns.contains('detail')) items[i].detail,
+                    if (enabledColumns.contains('given')) '${items[i].givenQty}',
+                    if (enabledColumns.contains('received')) '${items[i].receivedQty}',
+                    if (enabledColumns.contains('pending')) '${items[i].pendingQty}',
                   ],
-                ['', 'TOTAL', '${items.length} item(s)', '$totGiven', '$totRecv', '$totPend'],
+                [
+                  '',
+                  if (enabledColumns.contains('sku')) 'TOTAL',
+                  if (enabledColumns.contains('detail')) '${items.length} item(s)',
+                  if (enabledColumns.contains('given')) '$totGiven',
+                  if (enabledColumns.contains('received')) '$totRecv',
+                  if (enabledColumns.contains('pending')) '$totPend',
+                ],
               ],
             ),
             pw.Spacer(),

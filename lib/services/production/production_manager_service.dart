@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
+import 'package:excel/excel.dart' as xl;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../core/utils/date_utils.dart';
@@ -306,6 +308,277 @@ class ProductionManagerService {
           ((raw['chn'] as num?)?.toInt() ?? 0) + 1,
       'nextReturnChallanNo': (raw['nextReturnChallanNo'] as num?)?.toInt() ??
           ((raw['rcn'] as num?)?.toInt() ?? 0) + 1,
+    };
+  }
+
+  /// Exports Production Manager state as a clean, human-readable multi-sheet `.xlsx` workbook.
+  Uint8List exportToExcelBytes(
+    Map<String, dynamic> state, {
+    Set<String> includedSheets = const {'fabrics', 'plans', 'jobs', 'damages'},
+  }) {
+    final wb = xl.Excel.createExcel();
+    final defaultSheet = wb.getDefaultSheet();
+
+    void writeSheet(String name, List<String> headers, List<List<dynamic>> rows) {
+      final s = wb[name];
+      s.appendRow(headers.map((h) => xl.TextCellValue(h)).toList());
+      for (final r in rows) {
+        s.appendRow(r.map<xl.CellValue>((v) {
+          if (v is int) return xl.IntCellValue(v);
+          if (v is double) return xl.DoubleCellValue(v);
+          return xl.TextCellValue('${v ?? ''}');
+        }).toList());
+      }
+    }
+
+    final fabrics = ((state['fabrics'] as List?) ?? const []).whereType<Map>().toList();
+    final fabNameById = <String, String>{
+      for (final f in fabrics) '${f['id']}': '${f['name'] ?? ''}',
+    };
+    final fabPartyById = <String, String>{
+      for (final f in fabrics) '${f['id']}': '${f['party'] ?? ''}',
+    };
+
+    if (includedSheets.contains('fabrics')) {
+      final usage = computeAllFabricUsage(state);
+      writeSheet(
+        'Fabrics',
+        ['ID', 'Fabric Name', 'Party', 'Date', 'Rate', 'Total m', 'Used m', 'Damaged m', 'Available m', 'TPs'],
+        fabrics.map((f) {
+          final id = '${f['id']}';
+          final t = fabricTotalMeters(Map<String, dynamic>.from(f));
+          final u = usage[id]?.used ?? 0;
+          final d = usage[id]?.damaged ?? 0;
+          final av = n2(t - u - d + ((f['repl'] as num?)?.toDouble() ?? 0));
+          final tps = ((f['tps'] as List?) ?? const []).map((e) => '$e').join(', ');
+          return [id, f['name'] ?? '', f['party'] ?? '', f['date'] ?? '', f['rate'] ?? 0, t, u, d, av, tps];
+        }).toList(),
+      );
+    }
+
+    if (includedSheets.contains('plans')) {
+      final plans = ((state['plans'] as List?) ?? const []).whereType<Map>().toList();
+      writeSheet(
+        'Plans',
+        ['Plan #', 'Date', 'Main Fabric', 'Dup Fabric', 'Inner Fabric', 'Front', 'Back', 'Sleeve', 'Bottom', 'Dupatta', 'Inner', 'Work', 'Emb Party', 'Stitch Party', 'Designs', 'Total Pcs', 'Notes'],
+        plans.map((p) {
+          final des = ((p['designs'] as List?) ?? const [])
+              .whereType<Map>()
+              .map((d) => '${d['no']}:${d['pcs']}')
+              .join(', ');
+          return [
+            p['no'] ?? 0,
+            p['date'] ?? '',
+            fabNameById['${p['fab']}'] ?? '',
+            fabNameById['${p['dfab']}'] ?? '',
+            fabNameById['${p['ifab']}'] ?? '',
+            p['f'] ?? 0,
+            p['b'] ?? 0,
+            p['s'] ?? 0,
+            p['bt'] ?? 0,
+            p['d'] ?? 0,
+            p['inr'] ?? 0,
+            p['w'] ?? 0,
+            p['ep'] ?? '',
+            p['sp'] ?? '',
+            des,
+            planTotalPcs(Map<String, dynamic>.from(p)),
+            p['desc'] ?? '',
+          ];
+        }).toList(),
+      );
+    }
+
+    if (includedSheets.contains('jobs')) {
+      final jobs = ((state['jobs'] as List?) ?? const []).whereType<Map>().toList();
+      writeSheet(
+        'Job Work',
+        ['Challan #', 'Plan #', 'Stage', 'Part', 'Party', 'Date', 'Sent Pcs', 'Meters', 'Inner m', 'Received Pcs', 'Short Pcs', 'Pending Pcs', 'Closed', 'Notes'],
+        jobs.map((j) {
+          final jm = Map<String, dynamic>.from(j);
+          return [
+            j['ch'] ?? 0,
+            j['plan'] ?? 0,
+            j['stage'] ?? '',
+            j['part'] ?? '',
+            j['vendor'] ?? j['party'] ?? '',
+            j['date'] ?? '',
+            j['pcs'] ?? 0,
+            j['m'] ?? 0,
+            j['im'] ?? 0,
+            jobReceivedPcs(jm),
+            jobShortPcs(jm),
+            jobPendingPcs(jm),
+            j['closed'] == true ? 'YES' : 'NO',
+            j['note'] ?? '',
+          ];
+        }).toList(),
+      );
+    }
+
+    if (includedSheets.contains('damages')) {
+      final damages = ((state['damages'] as List?) ?? const []).whereType<Map>().toList();
+      writeSheet(
+        'Return & Damage',
+        ['Challan #', 'Date', 'Return Date', 'Fabric', 'Party', 'TP', 'Meters', 'Amount Rs', 'Reason', 'Status', 'Notes'],
+        damages.map((d) {
+          final fid = '${d['fab']}';
+          return [
+            d['cn'] ?? '',
+            d['d'] ?? d['date'] ?? '',
+            d['rd'] ?? '',
+            fabNameById[fid] ?? '',
+            d['party'] ?? fabPartyById[fid] ?? '',
+            d['tp'] ?? '',
+            d['m'] ?? 0,
+            d['amt'] ?? 0,
+            d['reason'] ?? '',
+            d['st'] ?? d['status'] ?? 'Pending',
+            d['note'] ?? '',
+          ];
+        }).toList(),
+      );
+    }
+
+    if (defaultSheet != null && wb.sheets.containsKey(defaultSheet) && wb.sheets.length > 1) {
+      wb.delete(defaultSheet);
+    }
+    return Uint8List.fromList(wb.encode()!);
+  }
+
+  /// Imports Production Manager `.xlsx` workbook exported by [exportToExcelBytes].
+  Map<String, dynamic> importFromExcelBytes(List<int> bytes) {
+    final wb = xl.Excel.decodeBytes(bytes);
+    final fabrics = <Map<String, dynamic>>[];
+    final fabIdByName = <String, dynamic>{};
+
+    String cStr(List<xl.Data?> row, int i) =>
+        (i >= 0 && i < row.length) ? (row[i]?.value?.toString().trim() ?? '') : '';
+    double cNum(List<xl.Data?> row, int i) => double.tryParse(cStr(row, i)) ?? 0;
+
+    final fabSheet = wb.tables['Fabrics'];
+    if (fabSheet != null) {
+      for (final r in fabSheet.rows.skip(1)) {
+        final name = cStr(r, 1);
+        if (name.isEmpty) continue;
+        final rawId = cStr(r, 0);
+        final id = int.tryParse(rawId) ?? (rawId.isEmpty ? DateTime.now().millisecondsSinceEpoch + fabrics.length : rawId);
+        final tps = cStr(r, 9)
+            .split(',')
+            .map((x) => double.tryParse(x.trim()))
+            .whereType<double>()
+            .toList();
+        fabrics.add({
+          'id': id,
+          'name': name,
+          'party': cStr(r, 2),
+          'date': cStr(r, 3),
+          'rate': cNum(r, 4),
+          'tps': tps,
+        });
+        fabIdByName[name.toLowerCase()] = id;
+      }
+    }
+
+    final plans = <Map<String, dynamic>>[];
+    final planSheet = wb.tables['Plans'];
+    if (planSheet != null) {
+      for (final r in planSheet.rows.skip(1)) {
+        final no = cNum(r, 0).round();
+        if (no <= 0) continue;
+        final designs = <Map<String, dynamic>>[];
+        for (final part in cStr(r, 14).split(',')) {
+          final kv = part.trim().split(':');
+          if (kv.length == 2) {
+            designs.add({'no': kv[0].trim(), 'pcs': int.tryParse(kv[1].trim()) ?? 0});
+          }
+        }
+        plans.add({
+          'no': no,
+          'date': cStr(r, 1),
+          'fab': fabIdByName[cStr(r, 2).toLowerCase()],
+          'dfab': fabIdByName[cStr(r, 3).toLowerCase()],
+          'ifab': fabIdByName[cStr(r, 4).toLowerCase()],
+          'f': cNum(r, 5),
+          'b': cNum(r, 6),
+          's': cNum(r, 7),
+          'bt': cNum(r, 8),
+          'd': cNum(r, 9),
+          'inr': cNum(r, 10),
+          'w': cNum(r, 11),
+          'ep': cStr(r, 12),
+          'sp': cStr(r, 13),
+          'designs': designs,
+          'desc': cStr(r, 16),
+        });
+      }
+    }
+
+    final jobs = <Map<String, dynamic>>[];
+    var maxCh = 0;
+    final jobSheet = wb.tables['Job Work'];
+    if (jobSheet != null) {
+      for (final r in jobSheet.rows.skip(1)) {
+        final ch = cNum(r, 0).round();
+        if (ch <= 0) continue;
+        if (ch > maxCh) maxCh = ch;
+        final recPcs = cNum(r, 9);
+        final dt = cStr(r, 5);
+        jobs.add({
+          'id': DateTime.now().millisecondsSinceEpoch + jobs.length,
+          'ch': ch,
+          'plan': cNum(r, 1).round(),
+          'stage': cStr(r, 2),
+          'part': cStr(r, 3),
+          'vendor': cStr(r, 4),
+          'party': cStr(r, 4),
+          'date': dt,
+          'pcs': cNum(r, 6).round(),
+          'm': cNum(r, 7),
+          'im': cNum(r, 8),
+          'rc': recPcs > 0 ? [{'d': dt, 'p': recPcs}] : <dynamic>[],
+          'closed': cStr(r, 12).toUpperCase() == 'YES',
+          'note': cStr(r, 13),
+        });
+      }
+    }
+
+    final damages = <Map<String, dynamic>>[];
+    final damSheet = wb.tables['Return & Damage'];
+    if (damSheet != null) {
+      for (final r in damSheet.rows.skip(1)) {
+        final m = cNum(r, 6);
+        if (m <= 0) continue;
+        final st = cStr(r, 9);
+        damages.add({
+          'id': DateTime.now().millisecondsSinceEpoch + damages.length,
+          'cn': int.tryParse(cStr(r, 0)) ?? cStr(r, 0),
+          'd': cStr(r, 1),
+          'date': cStr(r, 1),
+          'rd': cStr(r, 2),
+          'fab': fabIdByName[cStr(r, 3).toLowerCase()],
+          'party': cStr(r, 4),
+          'tp': int.tryParse(cStr(r, 5)) ?? cStr(r, 5),
+          'm': m,
+          'amt': cNum(r, 7),
+          'reason': cStr(r, 8),
+          'st': st,
+          'status': st,
+          'settled': st.toLowerCase().contains('settl') || st.toLowerCase().contains('money'),
+          'note': cStr(r, 10),
+        });
+      }
+    }
+
+    return {
+      'fabrics': fabrics,
+      'plans': plans,
+      'jobs': jobs,
+      'inward': <dynamic>[],
+      'returns': <dynamic>[],
+      'damages': damages,
+      'nextChallanNo': maxCh + 1,
+      'nextReturnChallanNo': damages.length + 1,
     };
   }
 }
