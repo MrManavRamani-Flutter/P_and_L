@@ -6,6 +6,7 @@ import '../../core/theme/app_spacing.dart';
 import '../../data/database/app_database.dart';
 import '../../data/repositories/stock_repository.dart';
 import '../../services/export/pdf_challan_service.dart';
+import '../widgets/channel_badge_icon.dart';
 import '../widgets/widgets.dart';
 
 /// Portal Channel Breakdown (with branded icons & visual share bars) +
@@ -214,15 +215,8 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
                                     children: [
                                       Row(
                                         children: [
-                                          Container(
-                                            padding: const EdgeInsets.all(6),
-                                            decoration: BoxDecoration(
-                                              color: style.color.withValues(alpha: 0.16),
-                                              borderRadius: BorderRadius.circular(8),
-                                            ),
-                                            child: Icon(style.icon, size: 16, color: style.color),
-                                          ),
-                                          const SizedBox(width: 8),
+                                          ChannelBadgeIcon(channel: e.key, size: 30),
+                                          const SizedBox(width: 10),
                                           Expanded(
                                             child: Text(
                                               e.key,
