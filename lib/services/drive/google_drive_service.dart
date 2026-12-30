@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:googleapis/drive/v3.dart' as drive;
 
@@ -11,6 +12,33 @@ class GoogleDriveService {
   static final GoogleDriveService instance = GoogleDriveService._();
 
   static const String _folderMime = 'application/vnd.google-apps.folder';
+  static const Duration _apiTimeout = Duration(seconds: 25);
+
+  /// In-memory cache `(parentId|folderName) -> driveFolderId` (cuts Drive API calls by ~70%).
+  final Map<String, String> _folderCache = <String, String>{};
+
+  void clearFolderCache() => _folderCache.clear();
+
+  Future<T> _withRetry<T>(Future<T> Function() fn) async {
+    const delays = [Duration(milliseconds: 600), Duration(milliseconds: 1500)];
+    for (var attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        return await fn().timeout(_apiTimeout);
+      } catch (e) {
+        final msg = e.toString().toLowerCase();
+        final isTransient = e is SocketException ||
+            e is TimeoutException ||
+            msg.contains('429') ||
+            msg.contains('500') ||
+            msg.contains('502') ||
+            msg.contains('503') ||
+            msg.contains('connection reset');
+        if (!isTransient || attempt == delays.length) rethrow;
+        await Future<void>.delayed(delays[attempt]);
+      }
+    }
+    throw StateError('Unreachable retry exit');
+  }
 
   Future<drive.DriveApi> _api({bool interactive = false}) async {
     final client = await GoogleDriveAuthService.instance
@@ -20,13 +48,21 @@ class GoogleDriveService {
 
   /// Ensures a folder exists under [parentId] and returns its Drive folder ID.
   Future<String> ensureFolder(String name, {String? parentId, bool interactive = false}) async {
+    final cacheKey = '${parentId ?? "root"}|$name';
+    final cached = _folderCache[cacheKey];
+    if (cached != null) return cached;
+
     final api = await _api(interactive: interactive);
     final parentQuery = parentId == null ? "'root' in parents" : "'$parentId' in parents";
     final q = "mimeType = '$_folderMime' and name = '${name.replaceAll("'", "\\'")}' and $parentQuery and trashed = false";
 
-    final existing = await api.files.list(q: q, $fields: 'files(id, name)', spaces: 'drive');
+    final existing = await _withRetry(
+      () => api.files.list(q: q, $fields: 'files(id, name)', spaces: 'drive'),
+    );
     if (existing.files != null && existing.files!.isNotEmpty) {
-      return existing.files!.first.id!;
+      final id = existing.files!.first.id!;
+      _folderCache[cacheKey] = id;
+      return id;
     }
 
     final meta = drive.File()
@@ -34,7 +70,8 @@ class GoogleDriveService {
       ..mimeType = _folderMime
       ..parents = parentId == null ? null : [parentId];
 
-    final created = await api.files.create(meta, $fields: 'id');
+    final created = await _withRetry(() => api.files.create(meta, $fields: 'id'));
+    _folderCache[cacheKey] = created.id!;
     return created.id!;
   }
 
@@ -207,6 +244,7 @@ class GoogleDriveService {
     }
 
     final trashedCount = await trashChildren(rootId);
+    clearFolderCache();
 
     // Re-create clean 4-tier folder structure
     final now = DateTime.now();

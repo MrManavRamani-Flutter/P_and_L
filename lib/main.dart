@@ -6,6 +6,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
 import 'core/theme/theme.dart';
+import 'core/utils/app_error_handler.dart';
 import 'core/utils/device_info_utils.dart';
 import 'data/database/app_database.dart';
 import 'services/backup/auto_backup_scheduler.dart';
@@ -20,11 +21,11 @@ Future<void> main() async {
 
       FlutterError.onError = (FlutterErrorDetails details) {
         FlutterError.presentError(details);
-        debugPrint('FlutterError caught safely: ${details.exceptionAsString()}');
+        unawaited(AppErrorHandler.record('FlutterError', details.exception, details.stack));
       };
 
       PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
-        debugPrint('PlatformError caught safely: $error');
+        unawaited(AppErrorHandler.record('PlatformDispatcher', error, stack));
         return true;
       };
 
@@ -75,7 +76,7 @@ Future<void> main() async {
       runApp(const EmbroideryProApp());
     },
     (Object error, StackTrace stack) {
-      debugPrint('Uncaught zone error handled safely: $error');
+      unawaited(AppErrorHandler.record('ZoneGuard', error, stack));
     },
   );
 }

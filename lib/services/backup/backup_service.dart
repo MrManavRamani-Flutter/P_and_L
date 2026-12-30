@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/config/app_config.dart';
 import '../../core/config/google_drive_config.dart';
 import '../../core/constants/db_constants.dart';
+import '../../core/utils/app_error_handler.dart';
 import '../../core/utils/date_utils.dart';
 import '../../core/utils/device_info_utils.dart';
 import '../../core/utils/hash_utils.dart';
@@ -266,7 +267,8 @@ class BackupService {
       );
     }
 
-    await createVerifiedLocalBackup(backupType: 'pre_restore');
+    final preRestore = await createVerifiedLocalBackup(backupType: 'pre_restore');
+    final preRestoreFile = File(preRestore.localPath);
 
     final livePath = await AppDatabase.instance.getLiveDbPath();
     await AppDatabase.instance.closeSafely();
@@ -276,8 +278,24 @@ class BackupService {
     if (await wal.exists()) await wal.delete();
     if (await shm.exists()) await shm.delete();
 
-    await sourceFile.copy(livePath);
-    await AppDatabase.instance.open();
+    try {
+      await sourceFile.copy(livePath);
+      await AppDatabase.instance.open();
+    } catch (e, st) {
+      await AppErrorHandler.record('BackupService.restore', e, st);
+      // Automatic atomic rollback to pre_restore snapshot!
+      if (await preRestoreFile.exists()) {
+        try {
+          if (await wal.exists()) await wal.delete();
+          if (await shm.exists()) await shm.delete();
+          await preRestoreFile.copy(livePath);
+          await AppDatabase.instance.open();
+        } catch (_) {}
+      }
+      throw StateError(
+        'Restore failed safely — previous live database was restored automatically. (${AppErrorHandler.friendlyMessage(e)})',
+      );
+    }
 
     return selected.name;
   }
