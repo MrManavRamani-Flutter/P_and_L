@@ -264,3 +264,4 @@ class PdfInvoiceService {
     return parts.join(' ');
   }
 }
+

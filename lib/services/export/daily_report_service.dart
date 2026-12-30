@@ -79,3 +79,4 @@ class DailyReportService {
     return (rows.first.values.first as num?)?.toInt() ?? 0;
   }
 }
+
