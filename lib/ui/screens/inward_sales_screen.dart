@@ -11,6 +11,7 @@ import '../../core/utils/inventory_formulas.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/stock_repository.dart';
 import '../../services/export/qr_download_service.dart';
+import '../widgets/channel_badge_icon.dart';
 import '../widgets/widgets.dart';
 import 'qr_camera_scanner_screen.dart';
 
@@ -549,7 +550,17 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
               label: 'Sales Channel (12 Portals)',
               value: _channel,
               items: InventoryFormulas.salesChannels
-                  .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                  .map((c) => DropdownMenuItem(
+                        value: c,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ChannelBadgeIcon(channel: c, size: 20),
+                            const SizedBox(width: 8),
+                            Text(c),
+                          ],
+                        ),
+                      ))
                   .toList(),
               onChanged: (v) => setState(() => _channel = v ?? _channel),
             )
@@ -688,7 +699,14 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
                         .map((s) => [
                               Text(s.saleDate),
                               Text(s.skuCode, style: const TextStyle(fontWeight: FontWeight.w600)),
-                              AppStatusBadge(label: s.channel, tone: AppStatusTone.info),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ChannelBadgeIcon(channel: s.channel, size: 22),
+                                  const SizedBox(width: 6),
+                                  Text(s.channel, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                ],
+                              ),
                               Text('${s.qty}', style: const TextStyle(fontWeight: FontWeight.w700)),
                               IconButton(
                                 tooltip: 'Show / Download QR',

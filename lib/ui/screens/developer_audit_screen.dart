@@ -12,6 +12,7 @@ import '../../services/backup/merge_engine.dart';
 import '../../services/drive/google_drive_auth_service.dart';
 import '../../services/drive/google_drive_service.dart';
 import '../../services/security/audit_log_service.dart';
+import '../widgets/channel_badge_icon.dart';
 import '../widgets/widgets.dart';
 
 /// Secret Owner / Developer Console — accessible ONLY via the hidden 7-tap door
@@ -1007,9 +1008,23 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
               spacing: 8,
               runSpacing: 8,
               children: a.topChannels
-                  .map((c) => AppStatusBadge(
-                        label: '${c.key}: ${c.value} pcs',
-                        tone: AppStatusTone.info,
+                  .map((c) => Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Theme.of(context).dividerColor),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ChannelBadgeIcon(channel: c.key, size: 20),
+                            const SizedBox(width: 6),
+                            Text(
+                              '${c.key}: ${c.value} pcs',
+                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                            ),
+                          ],
+                        ),
                       ))
                   .toList(),
             ),

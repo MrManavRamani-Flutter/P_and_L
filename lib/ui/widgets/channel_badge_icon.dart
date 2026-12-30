@@ -200,3 +200,4 @@ class _SmileArcPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SmileArcPainter oldDelegate) => oldDelegate.color != color;
 }
+
