@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
-import '../../core/utils/date_utils.dart';
 import '../../core/utils/money_utils.dart';
 import '../../data/database/app_database.dart';
 import '../../data/repositories/stock_repository.dart';
@@ -31,6 +30,7 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
   List<({String sku, String design, int qty, double rateRs, double revenueRs})> _last30TopSkus = [];
   int _last30TotalSold = 0;
   String _last30WindowLabel = 'Last 30 Days';
+  DatePeriodSelection _period = DatePeriodSelection.fromPreset(DatePeriodPreset.last30Days);
 
   @override
   void initState() {
@@ -40,13 +40,21 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
 
   Future<void> _load() async {
     final db = await AppDatabase.instance.database;
+    final hasRange = _period.startIso != null && _period.endIso != null;
+    final whereClause = hasRange
+        ? 'WHERE is_deleted = 0 AND sale_date >= ? AND sale_date <= ?'
+        : 'WHERE is_deleted = 0';
+    final whereArgs = hasRange ? [_period.startIso!, _period.endIso!] : const <Object?>[];
+
     final chRows = await db.rawQuery(
       'SELECT channel, COALESCE(SUM(qty), 0) AS total FROM portal_sales '
-      'WHERE is_deleted = 0 GROUP BY channel ORDER BY total DESC',
+      '$whereClause GROUP BY channel ORDER BY total DESC',
+      whereArgs,
     );
     final skuSalesRows = await db.rawQuery(
       'SELECT sku_code, COALESCE(SUM(qty), 0) AS total FROM portal_sales '
-      'WHERE is_deleted = 0 GROUP BY sku_code ORDER BY total DESC',
+      '$whereClause GROUP BY sku_code ORDER BY total DESC',
+      whereArgs,
     );
 
     // Merge case-variants like "aumira.in" & "Aumira.in" cleanly
@@ -76,30 +84,14 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
     final designsSorted = designMap.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     final sizesSorted = sizeMap.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
 
-    // Compute Last 30 Days window relative to latest sale date (or today if newer)
-    final maxDateRow = await db.rawQuery(
-      'SELECT MAX(sale_date) AS max_d FROM portal_sales WHERE is_deleted = 0',
-    );
-    final maxSaleStr = maxDateRow.isNotEmpty ? (maxDateRow.first['max_d'] as String?) : null;
-    final anchorDate = (maxSaleStr != null && maxSaleStr.isNotEmpty)
-        ? (DateTime.tryParse(maxSaleStr) ?? DateTime.now())
-        : DateTime.now();
-    final cutoffIso = AppDateUtils.toIsoDate(anchorDate.subtract(const Duration(days: 29)));
-    final endIso = AppDateUtils.toIsoDate(anchorDate);
-
-    final last30Rows = await db.rawQuery(
-      'SELECT sku_code, COALESCE(SUM(qty), 0) AS total FROM portal_sales '
-      'WHERE is_deleted = 0 AND sale_date >= ? AND sale_date <= ? '
-      'GROUP BY sku_code ORDER BY total DESC',
-      [cutoffIso, endIso],
-    );
+    // Top Selling Products — Figure Wise for active period
     final priceBySku = <String, double>{
       for (final r in widget.rows)
         r.sku.skuCode.toUpperCase(): MoneyUtils.paiseToRupees(r.sku.price2026Paise),
     };
     final last30List = <({String sku, String design, int qty, double rateRs, double revenueRs})>[];
     int last30Sum = 0;
-    for (final r in last30Rows) {
+    for (final r in skuSalesRows) {
       final sku = '${r['sku_code'] ?? ''}'.trim().toUpperCase();
       final qty = (r['total'] as num?)?.toInt() ?? 0;
       if (sku.isEmpty || qty <= 0) continue;
@@ -123,7 +115,7 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
       _sizeBreakdown = sizesSorted;
       _last30TopSkus = last30List.take(25).toList();
       _last30TotalSold = last30Sum;
-      _last30WindowLabel = '$cutoffIso → $endIso';
+      _last30WindowLabel = _period.label;
       _loading = false;
     });
   }
@@ -214,6 +206,17 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
                 ],
               ],
               children: [
+                AppDatePeriodFilterBar(
+                  selection: _period,
+                  onChanged: (next) {
+                    setState(() {
+                      _period = next;
+                      _loading = true;
+                    });
+                    _load();
+                  },
+                ),
+                const SizedBox(height: AppSpacing.md),
                 ResponsiveGrid(
                   minItemWidth: 200,
                   maxColumns: 3,
@@ -402,8 +405,8 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 AppSectionCard(
-                  title: 'Last 30 Days Top Selling Products — Figure Wise ($_last30TotalSold pcs)',
-                  subtitle: 'Window: $_last30WindowLabel • Top ${_last30TopSkus.length} SKUs by quantity & revenue',
+                  title: 'Top Selling Products — Figure Wise ($_last30TotalSold pcs)',
+                  subtitle: 'Period: $_last30WindowLabel • Top ${_last30TopSkus.length} SKUs by quantity & revenue',
                   icon: Icons.trending_up_outlined,
                   child: _last30TopSkus.isEmpty
                       ? const Text('No sales found in the last 30 days.')

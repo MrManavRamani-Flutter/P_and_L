@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -35,10 +36,12 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
   final _qtyCtrl = TextEditingController(text: '1');
   final _notesCtrl = TextEditingController();
   final _dateCtrl = TextEditingController();
+  final _searchFilterCtrl = TextEditingController();
   final _skuFocusNode = FocusNode();
 
   String _mode = 'fresh_inward'; // 'fresh_inward' | 'return_inward' | 'portal_sale'
   String _listTab = 'outward'; // 'inward' | 'outward' | 'date_wise'
+  DatePeriodSelection _period = DatePeriodSelection.fromPreset(DatePeriodPreset.allTime);
   String _channel = InventoryFormulas.salesChannels.first;
   String _channelFilter = 'All';
   String _movementFilter = 'All'; // 'All' | 'fresh_inward' | 'return_inward'
@@ -65,6 +68,7 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
     _qtyCtrl.dispose();
     _notesCtrl.dispose();
     _dateCtrl.dispose();
+    _searchFilterCtrl.dispose();
     _skuFocusNode.dispose();
     super.dispose();
   }
@@ -483,14 +487,22 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
 
     final isWide = MediaQuery.sizeOf(context).width >= 960;
 
-    final visibleMovements = _movementFilter == 'All'
-        ? _movements
-        : _movements.where((m) => m.movementType == _movementFilter).toList();
-    final visibleSales = _channelFilter == 'All'
-        ? _sales
-        : _sales
-            .where((s) => s.channel.trim().toLowerCase() == _channelFilter.trim().toLowerCase())
-            .toList();
+    final q = _searchFilterCtrl.text.trim().toUpperCase();
+    final visibleMovements = _movements.where((m) {
+      if (_movementFilter != 'All' && m.movementType != _movementFilter) return false;
+      if (!_period.matchesIso(m.movementDate)) return false;
+      if (q.isNotEmpty && !m.skuCode.toUpperCase().contains(q)) return false;
+      return true;
+    }).toList();
+    final visibleSales = _sales.where((s) {
+      if (_channelFilter != 'All' &&
+          s.channel.trim().toLowerCase() != _channelFilter.trim().toLowerCase()) {
+        return false;
+      }
+      if (!_period.matchesIso(s.saleDate)) return false;
+      if (q.isNotEmpty && !s.skuCode.toUpperCase().contains(q)) return false;
+      return true;
+    }).toList();
 
     // Date-wise Outward Sales totals (newest date first)
     final dateMap = <String, ({int totalQty, int entries, Map<String, int> channels})>{};
@@ -632,17 +644,14 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
       ),
     );
 
-    final todayIso = AppDateUtils.toIsoDate(DateTime.now());
-    final todayFresh = _movements
-        .where((m) => m.movementDate == todayIso && m.movementType == 'fresh_inward')
+    final periodFresh = visibleMovements
+        .where((m) => m.movementType == 'fresh_inward')
         .fold<int>(0, (s, m) => s + m.qty);
-    final todayReturn = _movements
-        .where((m) => m.movementDate == todayIso && m.movementType == 'return_inward')
+    final periodReturn = visibleMovements
+        .where((m) => m.movementType == 'return_inward')
         .fold<int>(0, (s, m) => s + m.qty);
-    final todaySale = _sales
-        .where((s) => s.saleDate == todayIso)
-        .fold<int>(0, (sum, s) => sum + s.qty);
-    final todayNet = todayFresh + todayReturn - todaySale;
+    final periodSale = visibleSales.fold<int>(0, (sum, s) => sum + s.qty);
+    final periodNet = periodFresh + periodReturn - periodSale;
 
     return AppPageContainer(
       title: 'Inward & Outward Sales (QR Enabled)',
@@ -650,6 +659,26 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
       maxWidth: 1600,
       onRefresh: _load,
       children: [
+        AppDatePeriodFilterBar(
+          selection: _period,
+          onChanged: (next) => setState(() => _period = next),
+          trailingWidgets: [
+            SizedBox(
+              width: 190,
+              child: TextField(
+                controller: _searchFilterCtrl,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  hintText: 'Filter SKU...',
+                  prefixIcon: Icon(Icons.search, size: 17),
+                  contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
         Container(
           width: double.infinity,
           margin: const EdgeInsets.only(bottom: AppSpacing.md),
@@ -664,13 +693,23 @@ class _InwardSalesScreenState extends State<InwardSalesScreen> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text("Aaj ka Summary ($todayIso):", style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
-              AppStatusBadge(label: 'Fresh +$todayFresh', tone: AppStatusTone.success),
-              AppStatusBadge(label: 'Return +$todayReturn', tone: AppStatusTone.info),
-              AppStatusBadge(label: 'Sale −$todaySale', tone: AppStatusTone.danger),
+              Text('${_period.label}:', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+              AppStatusBadge(label: 'Orders (Outward): $periodSale pcs', tone: AppStatusTone.danger),
+              AppStatusBadge(label: 'Pcs Tayar (Fresh): +$periodFresh pcs', tone: AppStatusTone.success),
+              AppStatusBadge(label: 'Return: +$periodReturn pcs', tone: AppStatusTone.info),
               AppStatusBadge(
-                label: 'Net ${todayNet >= 0 ? "+$todayNet" : "$todayNet"} pcs',
-                tone: todayNet >= 0 ? AppStatusTone.success : AppStatusTone.warning,
+                label: 'Net ${periodNet >= 0 ? "+$periodNet" : "$periodNet"} pcs',
+                tone: periodNet >= 0 ? AppStatusTone.success : AppStatusTone.warning,
+              ),
+              AppSecondaryButton(
+                label: 'Copy 1-Line Report',
+                icon: Icons.copy_outlined,
+                onPressed: () async {
+                  final line =
+                      'OM MAVTAR (${_period.label}) — Orders: $periodSale pcs | Pcs Tayar (Fresh): $periodFresh pcs | Return: $periodReturn pcs | Net: ${periodNet >= 0 ? "+$periodNet" : "$periodNet"} pcs';
+                  await Clipboard.setData(ClipboardData(text: line));
+                  if (mounted) AppSnackbar.success(context, '1-Line Report copied!');
+                },
               ),
             ],
           ),

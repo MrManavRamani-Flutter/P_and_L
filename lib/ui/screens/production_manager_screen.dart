@@ -65,6 +65,7 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
   String _damSearch = '';
   dynamic _damFabFilter;
   String _damStatusFilter = 'All'; // All | Pending | Settled
+  DatePeriodSelection _homePeriod = DatePeriodSelection.fromPreset(DatePeriodPreset.allTime);
 
   @override
   void initState() {
@@ -1253,6 +1254,46 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                     ),
                   ],
                   children: [
+                    AppDatePeriodFilterBar(
+                      selection: _homePeriod,
+                      onChanged: (next) => setState(() => _homePeriod = next),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    Builder(
+                      builder: (ctx) {
+                        final pJobs = jobs.where((j) => _homePeriod.matchesIso(j['date'] as String?)).toList();
+                        final pSent = pJobs.fold<double>(0, (s, j) => s + ((j['pcs'] as num?)?.toDouble() ?? 0));
+                        final pRecd = pJobs.fold<double>(0, (s, j) => s + _svc.jobReceivedPcs(j));
+                        final pPend = pJobs.fold<double>(0, (s, j) => s + _svc.jobPendingPcs(j));
+                        final pShort = pJobs.fold<double>(0, (s, j) => s + _svc.jobShortPcs(j));
+                        final pDam = damages
+                            .where((d) => _homePeriod.matchesIso((d['d'] ?? d['date']) as String?))
+                            .fold<double>(0, (s, d) => s + ((d['m'] as num?)?.toDouble() ?? 0));
+                        return Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: AppSpacing.md),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: Theme.of(ctx).colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Theme.of(ctx).dividerColor.withValues(alpha: 0.4)),
+                          ),
+                          child: Wrap(
+                            spacing: 12,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text('${_homePeriod.label}:', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                              AppStatusBadge(label: 'Work Given: ${pSent.toStringAsFixed(0)} pcs', tone: AppStatusTone.info),
+                              AppStatusBadge(label: 'Pcs Tayar (Recd): ${pRecd.toStringAsFixed(0)} pcs', tone: AppStatusTone.success),
+                              AppStatusBadge(label: 'Pending: ${pPend.toStringAsFixed(0)} pcs', tone: AppStatusTone.warning),
+                              AppStatusBadge(label: 'Short: ${pShort.toStringAsFixed(0)} pcs', tone: pShort > 0 ? AppStatusTone.danger : AppStatusTone.neutral),
+                              AppStatusBadge(label: 'Damaged: ${_svc.n2(pDam)} m', tone: pDam > 0 ? AppStatusTone.danger : AppStatusTone.neutral),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
                     ResponsiveGrid(
                       minItemWidth: 200,
                       maxColumns: 4,

@@ -35,6 +35,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
   String _extraFilter = 'All'; // All | healthy | negative | zero_rate | with_photo | no_photo
   String _sortBy = 'sku_asc'; // sku_asc | stock_desc | stock_asc | sale30_desc | preq_desc | age_desc
   bool _onlyHighAge = false;
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -523,7 +530,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
       ..sort();
     final safeDesign = designs.contains(_designFilter) ? _designFilter : 'All';
 
+    final q = _searchCtrl.text.trim().toUpperCase();
     final visible = _rows.where((r) {
+      if (q.isNotEmpty && !r.sku.skuCode.toUpperCase().contains(q)) return false;
       final matchesCard = switch (_filter) {
         _StockFilter.all => true,
         _StockFilter.outOfStock => r.officeInventory <= 0,
@@ -717,6 +726,16 @@ class _InventoryScreenState extends State<InventoryScreen> {
           children: [
             SizedBox(
               width: 190,
+              child: AppTextField(
+                controller: _searchCtrl,
+                label: 'Quick Search SKU',
+                hint: 'e.g. 1018, GWN...',
+                prefixIcon: Icons.search,
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            SizedBox(
+              width: 190,
               child: AppDropdownField<String>(
                 label: 'Design / Style',
                 value: safeDesign,
@@ -779,7 +798,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 _extraFilter != 'All' ||
                 _sortBy != 'sku_asc' ||
                 _filter != _StockFilter.all ||
-                _onlyHighAge)
+                _onlyHighAge ||
+                _searchCtrl.text.isNotEmpty)
               AppSecondaryButton(
                 label: 'Reset Filters',
                 icon: Icons.filter_alt_off_outlined,
@@ -790,6 +810,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   _extraFilter = 'All';
                   _sortBy = 'sku_asc';
                   _onlyHighAge = false;
+                  _searchCtrl.clear();
                 }),
               ),
           ],
