@@ -27,6 +27,7 @@ class InventoryScreen extends StatefulWidget {
 class _InventoryScreenState extends State<InventoryScreen> {
   final _repo = StockRepository();
   List<InventorySummaryRow> _rows = [];
+  Set<String> _skusWithPhoto = {};
   bool _loading = true;
   _StockFilter _filter = _StockFilter.all;
   String _sizeFilter = 'All';
@@ -40,9 +41,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   Future<void> _load() async {
     final data = await _repo.getInventoryDashboard();
+    final photoSkus = await SkuPhotoService.instance.listSkusWithPhotos();
     if (!mounted) return;
     setState(() {
       _rows = data;
+      _skusWithPhoto = photoSkus;
       _loading = false;
     });
   }
@@ -124,6 +127,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   Future<void> _openPhotoDialog(String skuCode) async {
     File? photo = await SkuPhotoService.instance.getPhoto(skuCode);
+    var version = 0;
     if (!mounted) return;
     await showDialog<void>(
       context: context,
@@ -131,14 +135,23 @@ class _InventoryScreenState extends State<InventoryScreen> {
         builder: (ctx, setD) => AlertDialog(
           title: Text('Design Photo — $skuCode'),
           content: SizedBox(
-            width: 380,
+            width: 400,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (photo != null)
                   ClipRRect(
                     borderRadius: BorderRadius.circular(10),
-                    child: Image.file(photo!, height: 240, fit: BoxFit.contain),
+                    child: Image.file(
+                      photo!,
+                      key: ValueKey('${photo!.path}_$version'),
+                      height: 250,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Text('Unable to preview image. Try uploading PNG or JPG.'),
+                      ),
+                    ),
                   )
                 else
                   const Padding(
@@ -153,20 +166,37 @@ class _InventoryScreenState extends State<InventoryScreen> {
               TextButton(
                 onPressed: () async {
                   await SkuPhotoService.instance.deletePhoto(skuCode);
-                  setD(() => photo = null);
+                  setD(() {
+                    photo = null;
+                    version++;
+                  });
+                  if (mounted) {
+                    setState(() => _skusWithPhoto.remove(skuCode.trim().toUpperCase()));
+                  }
                 },
                 child: const Text('Remove', style: TextStyle(color: AppColors.loss)),
               ),
             TextButton(
               onPressed: () async {
-                final picked = await openFile(
-                  acceptedTypeGroups: const [
-                    XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp']),
-                  ],
-                );
-                if (picked == null) return;
-                final saved = await SkuPhotoService.instance.savePhoto(skuCode, picked.path);
-                setD(() => photo = saved);
+                try {
+                  final picked = await openFile(
+                    acceptedTypeGroups: const [
+                      XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp']),
+                    ],
+                  );
+                  if (picked == null) return;
+                  final saved = await SkuPhotoService.instance.savePhotoFromXFile(skuCode, picked);
+                  setD(() {
+                    photo = saved;
+                    version++;
+                  });
+                  if (mounted) {
+                    setState(() => _skusWithPhoto.add(skuCode.trim().toUpperCase()));
+                    AppSnackbar.success(context, 'Design photo saved for $skuCode!');
+                  }
+                } catch (e) {
+                  if (mounted) AppSnackbar.error(context, '$e');
+                }
               },
               child: Text(photo == null ? 'Upload Photo' : 'Change Photo'),
             ),
@@ -827,10 +857,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       onPressed: () => _showFormulaBreakdown(r),
                     ),
                     IconButton(
-                      tooltip: 'Design Photo',
+                      tooltip: _skusWithPhoto.contains(r.sku.skuCode.trim().toUpperCase())
+                          ? 'View / Change Design Photo'
+                          : 'Attach Design Photo',
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                      icon: const Icon(Icons.photo_camera_outlined, size: 16),
+                      icon: Icon(
+                        _skusWithPhoto.contains(r.sku.skuCode.trim().toUpperCase())
+                            ? Icons.photo
+                            : Icons.photo_camera_outlined,
+                        size: 16,
+                        color: _skusWithPhoto.contains(r.sku.skuCode.trim().toUpperCase())
+                            ? AppColors.info
+                            : null,
+                      ),
                       onPressed: () => _openPhotoDialog(r.sku.skuCode),
                     ),
                     IconButton(

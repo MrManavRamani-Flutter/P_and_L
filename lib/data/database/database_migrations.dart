@@ -111,6 +111,16 @@ class DatabaseMigrations {
       is_deleted INTEGER NOT NULL DEFAULT 0
     );
     ''',
+    '''
+    CREATE TABLE IF NOT EXISTS sku_photos (
+      sku_code TEXT PRIMARY KEY,
+      image_base64 TEXT NOT NULL,
+      ext TEXT NOT NULL DEFAULT '.jpg',
+      device_id TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      is_deleted INTEGER NOT NULL DEFAULT 0
+    );
+    ''',
   ];
 
   /// Ensures `schema_meta` + all baseline Version 1 tables & columns exist safely.

@@ -128,6 +128,7 @@ class MergeEngine {
       ['production_manager_docs', 'doc_key', 'updated_at'],
       ['checking_press_items', 'item_uuid', 'updated_at'],
       ['party_ledger_entries', 'ledger_uuid', 'updated_at'],
+      ['sku_photos', 'sku_code', 'updated_at'],
     ];
 
     try {
