@@ -226,6 +226,13 @@ class ProductionManagerService {
   }
 
   double jobPendingPcs(Map<String, dynamic> j) {
+    if (j['closed'] == true) return 0;
+    final sent = (j['pcs'] as num?)?.toDouble() ?? 0;
+    return max(0, n2(sent - jobReceivedPcs(j)));
+  }
+
+  double jobShortPcs(Map<String, dynamic> j) {
+    if (j['closed'] != true) return 0;
     final sent = (j['pcs'] as num?)?.toDouble() ?? 0;
     return max(0, n2(sent - jobReceivedPcs(j)));
   }

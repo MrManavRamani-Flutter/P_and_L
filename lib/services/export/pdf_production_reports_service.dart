@@ -280,6 +280,7 @@ class PdfProductionReportsService {
   Future<Uint8List> buildJobWorkChallanPdf(Map<String, dynamic> state, Map<String, dynamic> j) async {
     final doc = pw.Document();
     final stage = '${j['stage'] ?? 'Job Work'}';
+    final stageLower = stage.trim().toLowerCase();
     final p = _findPlan(state, j['plan']);
     final mainFab = '${_findFabric(state, p?['fab'])?['name'] ?? '—'}';
     final dupFab = '${_findFabric(state, p?['dfab'])?['name'] ?? '—'}';
@@ -290,9 +291,27 @@ class PdfProductionReportsService {
     final part = '${j['part'] ?? ''}';
     final fabName = part.toLowerCase() == 'dupatta' ? dupFab : mainFab;
     for (final it in items) {
-      rows.add(['${it['no'] ?? ''}', fabName, _n((it['pcs'] as num?) ?? 0), '']);
+      if (stageLower == 'stitching' || stageLower == 'silai' || stageLower == 'press') {
+        rows.add(['${it['no'] ?? ''}', _n((it['pcs'] as num?) ?? 0)]);
+      } else {
+        rows.add(['${it['no'] ?? ''}', fabName, _n((it['pcs'] as num?) ?? 0), '']);
+      }
     }
-    rows.add(['Total', '', _n((j['pcs'] as num?) ?? 0), _n((j['m'] as num?) ?? 0)]);
+    if (stageLower == 'stitching' || stageLower == 'silai' || stageLower == 'press') {
+      rows.add(['Total Pcs', _n((j['pcs'] as num?) ?? 0)]);
+    } else {
+      rows.add(['Total', '', _n((j['pcs'] as num?) ?? 0), _n((j['m'] as num?) ?? 0)]);
+    }
+
+    final isStitch = stageLower == 'stitching' || stageLower == 'silai';
+    final fAvg = (p?['f'] as num?)?.toDouble() ?? 0;
+    final bAvg = (p?['b'] as num?)?.toDouble() ?? 0;
+    final sAvg = (p?['s'] as num?)?.toDouble() ?? 0;
+    final btAvg = (p?['bt'] as num?)?.toDouble() ?? 0;
+    final dAvg = (p?['d'] as num?)?.toDouble() ?? 0;
+    final inrAvg = (p?['inr'] as num?)?.toDouble() ?? 0;
+    final wAvg = (p?['w'] as num?)?.toDouble() ?? 0;
+    final pcsTotal = (j['pcs'] as num?)?.toDouble() ?? 0;
 
     doc.addPage(
       pw.Page(
@@ -306,12 +325,29 @@ class PdfProductionReportsService {
             _table(
               ['Detail', 'Value', 'Detail', 'Value'],
               [
-                ['To (Party)', '${j['vendor'] ?? ''}', 'Process', stage],
-                ['Part', part, 'Inner Given', '${_n((j['im'] as num?) ?? 0)} m ($inFab)'],
+                ['To (Party)', '${j['vendor'] ?? j['party'] ?? ''}', 'Process', stage],
+                ['Part / SKU', part, 'Main / Dup Fabric', '$mainFab / $dupFab'],
               ],
             ),
             pw.SizedBox(height: 12),
-            _table(['Design No.', 'Fabric / Item', 'Pcs', 'Meters'], rows),
+            if (isStitch || stageLower == 'press')
+              _table(['Design No. (size)', 'Pcs'], rows)
+            else
+              _table(['Design No.', 'Fabric / Item', 'Pcs', 'Meters'], rows),
+            if (isStitch && p != null) ...[
+              pw.SizedBox(height: 10),
+              pw.Text('AVG (1 pc) - Part Wise & Fabric Totals', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+              pw.SizedBox(height: 4),
+              _table(
+                ['Front', 'Back', 'Sleeve', 'Bottom', 'Inner', 'Work', 'Dupatta'],
+                [['${_n(fAvg)} m', '${_n(bAvg)} m', '${_n(sAvg)} m', '${_n(btAvg)} m', '${_n(inrAvg)} m', '${_n(wAvg)} m', '${_n(dAvg)} m']],
+              ),
+              pw.SizedBox(height: 6),
+              _table(
+                ['Total Plain Fabric', 'Dupatta Total', 'Inner Fabric ($inFab)'],
+                [['${_n((j['m'] as num?) ?? 0)} m', '${_n(pcsTotal * dAvg)} m', '${_n((j['im'] as num?) ?? 0)} m']],
+              ),
+            ],
             if ('${j['note'] ?? ''}'.isNotEmpty) ...[
               pw.SizedBox(height: 10),
               pw.Text('DESCRIPTION / TIPS: ${j['note']}', style: const pw.TextStyle(fontSize: 9.5)),
@@ -329,6 +365,7 @@ class PdfProductionReportsService {
     final doc = pw.Document();
     final given = (j['pcs'] as num?)?.toDouble() ?? 0;
     final recd = _svc.jobReceivedPcs(j);
+    final short = _svc.jobShortPcs(j);
     final pend = _svc.jobPendingPcs(j);
     final mGiven = (j['m'] as num?)?.toDouble() ?? 0;
     final mRet = (j['fr'] as num?)?.toDouble() ?? 0;
@@ -352,15 +389,15 @@ class PdfProductionReportsService {
             _table(
               ['Detail', 'Value', 'Detail', 'Value'],
               [
-                ['Party', '${j['vendor'] ?? ''}', 'Process', '${j['stage'] ?? ''}'],
+                ['Party', '${j['vendor'] ?? j['party'] ?? ''}', 'Process', '${j['stage'] ?? ''}'],
                 ['Part / SKU', '${j['part'] ?? ''}', 'Date Given', '${j['date'] ?? ''}'],
-                ['Days', '${_svc.daysSince(j['date'] as String?)}', 'Status', pend <= 0 ? 'Done' : 'Pending ${_n(pend)} pcs'],
+                ['Days', '${_svc.daysSince(j['date'] as String?)}', 'Status', j['closed'] == true ? 'Done (Closed)' : (pend <= 0 ? 'Done' : 'Pending ${_n(pend)} pcs')],
               ],
             ),
             pw.SizedBox(height: 10),
             pw.Text('Pieces', style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
             pw.SizedBox(height: 4),
-            _table(['Given pcs', 'Received pcs', 'Pending pcs'], [[_n(given), _n(recd), _n(pend)]]),
+            _table(['Given pcs', 'Received pcs', 'Short pcs', 'Pending pcs'], [[_n(given), _n(recd), _n(short), _n(pend)]]),
             pw.SizedBox(height: 10),
             pw.Text('Fabric (meters)', style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
             pw.SizedBox(height: 4),
@@ -372,6 +409,8 @@ class PdfProductionReportsService {
             pw.Text('Pieces received (date wise)', style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
             pw.SizedBox(height: 4),
             _table(['Date', 'Design', 'Pcs'], rcRows),
+            pw.SizedBox(height: 10),
+            pw.Text('Fabric received back from party: ${_n(mRet)} m', style: const pw.TextStyle(fontSize: 9.5)),
           ],
         ),
       ),
@@ -379,55 +418,205 @@ class PdfProductionReportsService {
     return doc.save();
   }
 
-  // 5. JobWork-Program-N.pdf & Final-Report-Program-N.pdf
+  // 5. JobWork-Program-N.pdf & Final-Report-Program-N.pdf (7-Section Complete Report)
   Future<Uint8List> buildProgramReportPdf(Map<String, dynamic> state, Map<String, dynamic> p, {bool isFinal = false}) async {
     final doc = pw.Document();
     final pNo = '${p['no']}';
     final jobs = _list(state, 'jobs').where((j) => '${j['plan']}' == pNo).toList();
-    final mainFab = '${_findFabric(state, p['fab'])?['name'] ?? '—'}';
-    final dupFab = '${_findFabric(state, p['dfab'])?['name'] ?? '—'}';
+    final mainFabMap = _findFabric(state, p['fab']);
+    final dupFabMap = _findFabric(state, p['dfab']);
+    final inFabMap = _findFabric(state, p['ifab']);
+    final mainFab = '${mainFabMap?['name'] ?? '—'}';
+    final dupFab = '${dupFabMap?['name'] ?? '—'}';
+    final inFab = '${inFabMap?['name'] ?? '—'}';
     final plannedPcs = _svc.planTotalPcs(p);
 
     final jobRows = <List<String>>[];
-    double sumGiven = 0, sumRecd = 0, sumM = 0;
+    double sumGiven = 0, sumRecd = 0, sumShort = 0, sumPend = 0, sumM = 0, sumRet = 0, sumWithParty = 0;
+    final shortRows = <List<String>>[];
+    final innerRows = <List<String>>[];
+    double mainGivenM = 0, dupGivenM = 0, inGivenM = 0;
+    double pressRecdPcs = 0;
+
     for (final j in jobs) {
       final pcs = (j['pcs'] as num?)?.toDouble() ?? 0;
       final recd = _svc.jobReceivedPcs(j);
+      final short = _svc.jobShortPcs(j);
       final pend = _svc.jobPendingPcs(j);
       final m = (j['m'] as num?)?.toDouble() ?? 0;
+      final fr = (j['fr'] as num?)?.toDouble() ?? 0;
+      final used = pcs > 0 ? _svc.n2((recd / pcs) * m) : 0;
+      final withParty = _svc.n2(m - used - fr);
+      final stLower = '${j['stage'] ?? ''}'.toLowerCase();
+      final partLower = '${j['part'] ?? ''}'.toLowerCase();
+
+      if (stLower != 'press') {
+        if (partLower == 'dupatta') {
+          dupGivenM += max(0, m - fr);
+        } else {
+          mainGivenM += max(0, m - fr);
+        }
+      } else {
+        pressRecdPcs += recd;
+      }
+      final im = (j['im'] as num?)?.toDouble() ?? 0;
+      if (im > 0) {
+        inGivenM += im;
+        innerRows.add([
+          '${j['vendor'] ?? j['party'] ?? ''}',
+          '#${j['ch'] ?? ''}',
+          '${j['date'] ?? ''}',
+          inFab,
+          _n(im),
+          _n(im),
+          _n(pcs > 0 ? _svc.n2((recd / pcs) * im) : 0),
+          _n(pcs > 0 ? _svc.n2(im - ((recd / pcs) * im)) : im),
+        ]);
+      }
+
       sumGiven += pcs;
       sumRecd += recd;
+      sumShort += short;
+      sumPend += pend;
       sumM += m;
+      sumRet += fr;
+      sumWithParty += withParty;
+
       jobRows.add([
         '#${j['ch'] ?? ''}',
         '${j['stage'] ?? ''}',
         '${j['part'] ?? ''}',
-        '${j['vendor'] ?? ''}',
+        '${j['vendor'] ?? j['party'] ?? ''}',
         '${j['date'] ?? ''}',
         _n(pcs),
         _n(m),
         _n(recd),
+        _n(short),
         _n(pend),
         pend <= 0 ? 'Done' : 'Pending',
       ]);
+
+      if (short > 0 || withParty.abs() > 0.05) {
+        shortRows.add([
+          '${j['vendor'] ?? j['party'] ?? ''}',
+          '#${j['ch'] ?? ''}',
+          '${j['stage'] ?? ''}',
+          '${j['part'] ?? ''}',
+          _n(short),
+          _n(withParty),
+        ]);
+      }
     }
-    if (isFinal) {
-      jobRows.add(['Total', '', '', '', '', _n(sumGiven), _n(sumM), _n(sumRecd), _n(max(0, sumGiven - sumRecd)), '']);
+
+    if (!isFinal) {
+      doc.addPage(
+        pw.MultiPage(
+          pageFormat: PdfPageFormat.a4.landscape,
+          margin: const pw.EdgeInsets.all(24),
+          build: (_) => [
+            _header(
+              'Job Work Report - Program #$pNo',
+              subtitle: 'Fabric: $mainFab  |  Dupatta: $dupFab  |  Planned Pcs: ${_n(plannedPcs)}',
+            ),
+            _table(
+              ['Challan', 'Process', 'Part / SKU', 'Party', 'Given', 'Sent pcs', 'Meters', 'Received', 'Short', 'Pending', 'Status'],
+              jobRows,
+            ),
+          ],
+        ),
+      );
+      return doc.save();
     }
+
+    jobRows.add(['Total', '', '', '', '', _n(sumGiven), _n(sumM), _n(sumRecd), _n(sumShort), _n(sumPend), '']);
+
+    final fAvg = (p['f'] as num?)?.toDouble() ?? 0;
+    final bAvg = (p['b'] as num?)?.toDouble() ?? 0;
+    final sAvg = (p['s'] as num?)?.toDouble() ?? 0;
+    final btAvg = (p['bt'] as num?)?.toDouble() ?? 0;
+    final dAvg = (p['d'] as num?)?.toDouble() ?? 0;
+    final inrAvg = (p['inr'] as num?)?.toDouble() ?? 0;
+    final wAvg = (p['w'] as num?)?.toDouble() ?? 0;
+
+    final inwardPcs = pressRecdPcs > 0 ? pressRecdPcs : ((p['inward'] as num?)?.toDouble() ?? 0);
+    final skuRows = <List<String>>[];
+    for (final des in ((p['designs'] as List?) ?? const []).whereType<Map>()) {
+      final dPcs = (des['pcs'] as num?)?.toDouble() ?? 0;
+      final dInw = plannedPcs > 0 ? _svc.n2((dPcs / plannedPcs) * inwardPcs) : 0;
+      skuRows.add(['${des['no'] ?? ''}', _n(dPcs), _n(dInw), _n(max(0, dPcs - dInw))]);
+    }
+    skuRows.add(['Total', _n(plannedPcs), _n(inwardPcs), _n(max(0, plannedPcs - inwardPcs))]);
 
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4.landscape,
-        margin: const pw.EdgeInsets.all(24),
+        margin: const pw.EdgeInsets.all(22),
         build: (_) => [
           _header(
-            isFinal ? 'Final Report - Program #$pNo' : 'Job Work Report - Program #$pNo',
-            subtitle: 'Fabric: $mainFab  |  Dupatta: $dupFab  |  Planned Pcs: ${_n(plannedPcs)}',
+            'Final Report - Program #$pNo',
+            subtitle: 'Fabric: $mainFab | Dupatta: $dupFab | Inner: $inFab | Planned: ${_n(plannedPcs)} | Inward: ${_n(inwardPcs)}',
           ),
+          pw.Text('1. Fabric stock (meters)', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 4),
           _table(
-            ['Challan', 'Process', 'Part / SKU', 'Party', 'Given', 'Sent pcs', 'Meters', 'Received', 'Pending', 'Status'],
+            ['Used for', 'Fabric', 'Party', 'Total m', 'Given m', 'Available m'],
+            [
+              if (mainFabMap != null) ['Main', mainFab, '${mainFabMap['party'] ?? ''}', _n(_svc.fabricTotalMeters(mainFabMap)), _n(mainGivenM), _n(_svc.fabricAvailableMeters(state, mainFabMap))],
+              if (dupFabMap != null) ['Dupatta', dupFab, '${dupFabMap['party'] ?? ''}', _n(_svc.fabricTotalMeters(dupFabMap)), _n(dupGivenM), _n(_svc.fabricAvailableMeters(state, dupFabMap))],
+              if (inFabMap != null) ['Inner', inFab, '${inFabMap['party'] ?? ''}', _n(_svc.fabricTotalMeters(inFabMap)), _n(inGivenM), _n(_svc.fabricAvailableMeters(state, inFabMap))],
+            ],
+          ),
+          pw.SizedBox(height: 8),
+          pw.Text('2. Fabric used / not used (part-wise)', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 4),
+          _table(
+            ['Part', 'Avg (1 pc)', 'Planned m'],
+            [
+              ['Front', _n(fAvg), _n(plannedPcs * fAvg)],
+              ['Back', _n(bAvg), _n(plannedPcs * bAvg)],
+              ['Sleeve', _n(sAvg), _n(plannedPcs * sAvg)],
+              ['Bottom', _n(btAvg), _n(plannedPcs * btAvg)],
+              ['Work', _n(wAvg), _n(plannedPcs * wAvg)],
+              ['Dupatta', _n(dAvg), _n(plannedPcs * dAvg)],
+              ['Inner', _n(inrAvg), _n(plannedPcs * inrAvg)],
+            ],
+          ),
+          pw.SizedBox(height: 8),
+          pw.Text('3. Job work tracking (pieces & meters)', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 4),
+          _table(
+            ['Challan', 'Process', 'Part / SKU', 'Party', 'Given', 'Sent pcs', 'Meters', 'Received', 'Short', 'Pending', 'Status'],
             jobRows,
           ),
+          pw.SizedBox(height: 8),
+          pw.Text('4. Average per received piece', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 4),
+          _table(
+            ['Fabric', 'Given m', 'Pcs received', 'Avg per pc m'],
+            [
+              ['Main fabric', _n(mainGivenM), _n(inwardPcs), inwardPcs > 0 ? _n(mainGivenM / inwardPcs) : '0'],
+              ['Dupatta fabric', _n(dupGivenM), _n(inwardPcs), inwardPcs > 0 ? _n(dupGivenM / inwardPcs) : '0'],
+              ['Inner fabric', _n(inGivenM), _n(inwardPcs), inwardPcs > 0 ? _n(inGivenM / inwardPcs) : '0'],
+            ],
+          ),
+          if (innerRows.isNotEmpty) ...[
+            pw.SizedBox(height: 8),
+            pw.Text('5. Inner fabric given to stitching parties', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 4),
+            _table(['Party', 'Challan', 'Given', 'Inner fabric', 'Given m', 'Needed m', 'Used m', 'With party m'], innerRows),
+          ],
+          if (shortRows.isNotEmpty) ...[
+            pw.SizedBox(height: 8),
+            pw.Text('6. Short pcs & fabric pending at party', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 4),
+            _table(['Party', 'Challan', 'Process', 'Part / SKU', 'Short pcs', 'Fabric with party m'], shortRows),
+          ],
+          pw.SizedBox(height: 8),
+          pw.Text('7. Inward (SKU-wise)', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 4),
+          _table(['Design / SKU', 'Planned pcs', 'Inward pcs', 'Pending pcs'], skuRows),
+          pw.SizedBox(height: 6),
+          pw.Text('Total Fabric Returned: ${_n(sumRet)} m  |  Net With Party: ${_n(sumWithParty)} m', style: const pw.TextStyle(fontSize: 8.5)),
         ],
       ),
     );

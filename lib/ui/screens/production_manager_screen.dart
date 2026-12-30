@@ -1650,11 +1650,12 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                       )
                     else
                       AppDataTable(
-                        columns: const ['Challan', 'Plan', 'Process', 'Part', 'Party', 'Given', 'Days', 'Sent', 'Recd', 'Pend', 'Status', 'Actions'],
+                        columns: const ['Challan', 'Plan', 'Process', 'Part', 'Party', 'Given', 'Days', 'Sent', 'Recd', 'Short', 'Pend', 'Status', 'Actions'],
                         rows: jobFiltered.map((entry) {
                           final i = entry.key;
                           final j = entry.value;
                           final recd = _svc.jobReceivedPcs(j);
+                          final short = _svc.jobShortPcs(j);
                           final pend = _svc.jobPendingPcs(j);
                           final closed = j['closed'] == true;
                           return [
@@ -1667,6 +1668,10 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                             Text('${_svc.daysSince(j['date'] as String?)}d'),
                             Text('${j['pcs']}'),
                             Text(recd.toStringAsFixed(0)),
+                            AppStatusBadge(
+                              label: short.toStringAsFixed(0),
+                              tone: short > 0 ? AppStatusTone.danger : AppStatusTone.neutral,
+                            ),
                             AppStatusBadge(
                               label: pend.toStringAsFixed(0),
                               tone: pend > 0 ? AppStatusTone.warning : AppStatusTone.success,

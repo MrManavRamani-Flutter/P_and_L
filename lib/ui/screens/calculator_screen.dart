@@ -1,23 +1,25 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:excel/excel.dart' as xl;
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../core/constants/db_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/utils/date_utils.dart';
-import '../../core/utils/money_utils.dart';
 import '../../data/database/app_database.dart';
-import '../../services/export/pdf_invoice_service.dart';
 import '../widgets/widgets.dart';
 
-/// Dedicated **Rate & Production Calculator** section:
-/// 1. Stitch & Rate Calculator (Document v2.1 formula + step-by-step breakdown)
-/// 2. Reverse Rate Calculator (Target Amount -> Required Rate / 1,000 stitches)
-/// 3. Production Cost, Profit % & GST Calculator (Per-piece & Batch P&L)
-/// 4. Fabric & Meter Consumption Calculator (Front/Back/Sleeve/Bottom/Dupatta/Inner)
+/// Dedicated **Mavtar Design-Wise Costing** section matching
+/// `Mavtar costing design wise (1).xlsx`:
+/// - Design Photo attachment, Costing Date, Panno, WSP, Fabrics, Lengths & Colors
+/// - Side-by-side **BUYING** vs **SELLING** (`Avg × Rate = Total`)
+/// - Saved Designs Library (Search, Load, Edit, Delete, Import `.xlsx`)
 class CalculatorScreen extends StatefulWidget {
   const CalculatorScreen({super.key});
 
@@ -26,49 +28,24 @@ class CalculatorScreen extends StatefulWidget {
 }
 
 class _CalculatorScreenState extends State<CalculatorScreen> {
-  // Tab 1: Stitch & Rate
-  final _stitchCtrl = TextEditingController(text: '300000');
-  final _rateCtrl = TextEditingController(text: '1.25');
-  final _headsCtrl = TextEditingController(text: '12');
-  final _discCtrl = TextEditingController(text: '0');
-  final _rejCtrl = TextEditingController(text: '0');
+  static const String _kStorageKey = 'mavtar_design_costings_v2';
 
-  // Tab 2: Reverse Rate
-  final _revTargetCtrl = TextEditingController(text: '4500');
-  final _revStitchCtrl = TextEditingController(text: '300000');
-  final _revHeadsCtrl = TextEditingController(text: '12');
+  final _designCtrl = TextEditingController(text: 'OM-10018');
+  final _dateCtrl = TextEditingController(text: AppDateUtils.toIsoDate(DateTime.now()));
+  final _pannoCtrl = TextEditingController(text: '56');
+  final _wspCtrl = TextEditingController(text: '700');
+  final _topFabCtrl = TextEditingController(text: 'Glass Roman');
+  final _botFabCtrl = TextEditingController(text: 'Glass Roman');
+  final _dupFabCtrl = TextEditingController(text: 'Chanderi jacquard');
+  final _topLenCtrl = TextEditingController(text: '35');
+  final _botLenCtrl = TextEditingController(text: '39');
+  final _dupLenCtrl = TextEditingController(text: '2.2');
+  final _colorsCtrl = TextEditingController(text: 'Pink, Yellow, Teal');
+  final _searchCtrl = TextEditingController();
 
-  // Tab 3: Cost, Profit & GST
-  final _fabMetCtrl = TextEditingController(text: '2.5');
-  final _fabRateCtrl = TextEditingController(text: '120');
-  final _embCostCtrl = TextEditingController(text: '85');
-  final _silaiCostCtrl = TextEditingController(text: '70');
-  final _labourCtrl = TextEditingController(text: '25');
-  final _packCtrl = TextEditingController(text: '20');
-  final _profitPctCtrl = TextEditingController(text: '20');
-  final _gstPctCtrl = TextEditingController(text: '5');
-  final _batchQtyCtrl = TextEditingController(text: '100');
+  String? _photoPath;
 
-  // Tab 4: Fabric Meter Calc
-  final _mFrontCtrl = TextEditingController(text: '1.0');
-  final _mBackCtrl = TextEditingController(text: '1.0');
-  final _mSleeveCtrl = TextEditingController(text: '0.5');
-  final _mBottomCtrl = TextEditingController(text: '2.0');
-  final _mDupCtrl = TextEditingController(text: '2.25');
-  final _mInnerCtrl = TextEditingController(text: '0');
-  final _mPcsCtrl = TextEditingController(text: '100');
-  final _mWasteCtrl = TextEditingController(text: '3');
-  final _mRateCtrl = TextEditingController(text: '120');
-
-  // Tab 5: Mavtar Design Costing (Buying vs Selling)
-  final _dcDesignCtrl = TextEditingController(text: 'OM-10018');
-  final _dcPannoCtrl = TextEditingController(text: '56');
-  final _dcWspCtrl = TextEditingController(text: '700');
-  final _dcTopFabCtrl = TextEditingController(text: 'Glass Roman');
-  final _dcBotFabCtrl = TextEditingController(text: 'Glass Roman');
-  final _dcDupFabCtrl = TextEditingController(text: 'Chanderi jacquard');
-  final _dcColorsCtrl = TextEditingController(text: 'Pink, Yellow, Teal');
-  final List<({String label, TextEditingController bAvg, TextEditingController bRate, TextEditingController sAvg, TextEditingController sRate})> _dcRows = [
+  final List<({String label, TextEditingController bAvg, TextEditingController bRate, TextEditingController sAvg, TextEditingController sRate})> _rows = [
     (label: 'Top Avg', bAvg: TextEditingController(text: '1.40'), bRate: TextEditingController(text: '58'), sAvg: TextEditingController(text: '1.50'), sRate: TextEditingController(text: '68')),
     (label: 'Bottom / Plazzo', bAvg: TextEditingController(text: '1.50'), bRate: TextEditingController(text: '58'), sAvg: TextEditingController(text: '1.50'), sRate: TextEditingController(text: '68')),
     (label: 'Dupatta', bAvg: TextEditingController(text: '2.35'), bRate: TextEditingController(text: '28'), sAvg: TextEditingController(text: '2.25'), sRate: TextEditingController(text: '32.60')),
@@ -79,44 +56,102 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
     (label: 'Inner', bAvg: TextEditingController(text: '0.70'), bRate: TextEditingController(text: '21.50'), sAvg: TextEditingController(text: '0.70'), sRate: TextEditingController(text: '23.36')),
     (label: 'Other / Extra', bAvg: TextEditingController(text: '1.00'), bRate: TextEditingController(text: '60'), sAvg: TextEditingController(text: '1.00'), sRate: TextEditingController(text: '60')),
   ];
-  List<Map<String, dynamic>> _savedCostings = [];
+
+  List<Map<String, dynamic>> _savedDesigns = [];
 
   @override
   void initState() {
     super.initState();
-    _loadSavedCostings();
+    _loadSaved();
   }
 
-  Future<void> _loadSavedCostings() async {
+  @override
+  void dispose() {
+    for (final c in [
+      _designCtrl,
+      _dateCtrl,
+      _pannoCtrl,
+      _wspCtrl,
+      _topFabCtrl,
+      _botFabCtrl,
+      _dupFabCtrl,
+      _topLenCtrl,
+      _botLenCtrl,
+      _dupLenCtrl,
+      _colorsCtrl,
+      _searchCtrl,
+      for (final r in _rows) ...[r.bAvg, r.bRate, r.sAvg, r.sRate],
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  double _val(TextEditingController c) {
+    final v = double.tryParse(c.text.trim()) ?? 0;
+    return v < 0 ? 0 : v;
+  }
+
+  Future<void> _loadSaved() async {
     try {
       final db = await AppDatabase.instance.database;
       final rows = await db.query(
         DbConstants.tableAppSettings,
         where: 'setting_key = ?',
-        whereArgs: ['mavtar_design_costings_v1'],
+        whereArgs: [_kStorageKey],
         limit: 1,
       );
       if (rows.isNotEmpty && mounted) {
         final decoded = jsonDecode(rows.first['setting_value'] as String) as List<dynamic>;
         setState(() {
-          _savedCostings = decoded.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+          _savedDesigns = decoded.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         });
       }
     } catch (_) {}
   }
 
-  Future<void> _saveCurrentCosting() async {
-    final name = _dcDesignCtrl.text.trim();
-    if (name.isEmpty) return;
+  Future<void> _persistList(List<Map<String, dynamic>> list) async {
+    final db = await AppDatabase.instance.database;
+    await db.insert(
+      DbConstants.tableAppSettings,
+      {
+        'setting_key': _kStorageKey,
+        'setting_value': jsonEncode(list),
+        'updated_at': AppDateUtils.nowIsoUtc(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    if (mounted) setState(() => _savedDesigns = list);
+  }
+
+  Future<void> _saveCurrentDesign() async {
+    final design = _designCtrl.text.trim();
+    if (design.isEmpty) {
+      AppSnackbar.error(context, 'Design No. enter karein.');
+      return;
+    }
+    double buyTot = 0;
+    double sellTot = 0;
+    for (final r in _rows) {
+      buyTot += _val(r.bAvg) * _val(r.bRate);
+      sellTot += _val(r.sAvg) * _val(r.sRate);
+    }
     final entry = <String, dynamic>{
-      'design': name,
-      'panno': _dcPannoCtrl.text.trim(),
-      'wsp': _dcWspCtrl.text.trim(),
-      'topFab': _dcTopFabCtrl.text.trim(),
-      'botFab': _dcBotFabCtrl.text.trim(),
-      'dupFab': _dcDupFabCtrl.text.trim(),
-      'colors': _dcColorsCtrl.text.trim(),
-      'rows': _dcRows
+      'design': design,
+      'date': _dateCtrl.text.trim(),
+      'photoPath': _photoPath,
+      'panno': _pannoCtrl.text.trim(),
+      'wsp': _wspCtrl.text.trim(),
+      'topFab': _topFabCtrl.text.trim(),
+      'botFab': _botFabCtrl.text.trim(),
+      'dupFab': _dupFabCtrl.text.trim(),
+      'topLen': _topLenCtrl.text.trim(),
+      'botLen': _botLenCtrl.text.trim(),
+      'dupLen': _dupLenCtrl.text.trim(),
+      'colors': _colorsCtrl.text.trim(),
+      'buyingTotal': buyTot,
+      'sellingTotal': sellTot,
+      'rows': _rows
           .map((r) => {
                 'bAvg': r.bAvg.text.trim(),
                 'bRate': r.bRate.text.trim(),
@@ -125,914 +160,195 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
               })
           .toList(),
     };
-    final next = _savedCostings.where((e) => e['design'] != name).toList()..insert(0, entry);
-    final db = await AppDatabase.instance.database;
-    await db.insert(
-      DbConstants.tableAppSettings,
-      {
-        'setting_key': 'mavtar_design_costings_v1',
-        'setting_value': jsonEncode(next),
-        'updated_at': AppDateUtils.nowIsoUtc(),
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-    if (mounted) {
-      setState(() => _savedCostings = next);
-      AppSnackbar.success(context, 'Saved costing for "$name"!');
-    }
+    final next = _savedDesigns.where((e) => '${e['design']}'.toLowerCase() != design.toLowerCase()).toList()
+      ..insert(0, entry);
+    await _persistList(next);
+    if (mounted) AppSnackbar.success(context, 'Saved design costing "$design"!');
   }
 
-  void _applyCostingMap(Map<String, dynamic> m) {
-    _dcDesignCtrl.text = '${m['design'] ?? ''}';
-    _dcPannoCtrl.text = '${m['panno'] ?? '56'}';
-    _dcWspCtrl.text = '${m['wsp'] ?? '700'}';
-    _dcTopFabCtrl.text = '${m['topFab'] ?? ''}';
-    _dcBotFabCtrl.text = '${m['botFab'] ?? ''}';
-    _dcDupFabCtrl.text = '${m['dupFab'] ?? ''}';
-    _dcColorsCtrl.text = '${m['colors'] ?? ''}';
+  void _applyMap(Map<String, dynamic> m) {
+    _designCtrl.text = '${m['design'] ?? ''}';
+    _dateCtrl.text = '${m['date'] ?? AppDateUtils.toIsoDate(DateTime.now())}';
+    _photoPath = m['photoPath'] as String?;
+    _pannoCtrl.text = '${m['panno'] ?? '56'}';
+    _wspCtrl.text = '${m['wsp'] ?? '700'}';
+    _topFabCtrl.text = '${m['topFab'] ?? ''}';
+    _botFabCtrl.text = '${m['botFab'] ?? ''}';
+    _dupFabCtrl.text = '${m['dupFab'] ?? ''}';
+    _topLenCtrl.text = '${m['topLen'] ?? ''}';
+    _botLenCtrl.text = '${m['botLen'] ?? ''}';
+    _dupLenCtrl.text = '${m['dupLen'] ?? ''}';
+    _colorsCtrl.text = '${m['colors'] ?? ''}';
     final rows = (m['rows'] as List?) ?? const [];
-    for (var i = 0; i < _dcRows.length && i < rows.length; i++) {
+    for (var i = 0; i < _rows.length && i < rows.length; i++) {
       final r = rows[i] as Map;
-      _dcRows[i].bAvg.text = '${r['bAvg'] ?? '0'}';
-      _dcRows[i].bRate.text = '${r['bRate'] ?? '0'}';
-      _dcRows[i].sAvg.text = '${r['sAvg'] ?? '0'}';
-      _dcRows[i].sRate.text = '${r['sRate'] ?? '0'}';
+      _rows[i].bAvg.text = '${r['bAvg'] ?? '0'}';
+      _rows[i].bRate.text = '${r['bRate'] ?? '0'}';
+      _rows[i].sAvg.text = '${r['sAvg'] ?? '0'}';
+      _rows[i].sRate.text = '${r['sRate'] ?? '0'}';
     }
     setState(() {});
   }
 
-  @override
-  void dispose() {
-    for (final c in [
-      _stitchCtrl,
-      _rateCtrl,
-      _headsCtrl,
-      _discCtrl,
-      _rejCtrl,
-      _revTargetCtrl,
-      _revStitchCtrl,
-      _revHeadsCtrl,
-      _fabMetCtrl,
-      _fabRateCtrl,
-      _embCostCtrl,
-      _silaiCostCtrl,
-      _labourCtrl,
-      _packCtrl,
-      _profitPctCtrl,
-      _gstPctCtrl,
-      _batchQtyCtrl,
-      _mFrontCtrl,
-      _mBackCtrl,
-      _mSleeveCtrl,
-      _mBottomCtrl,
-      _mDupCtrl,
-      _mInnerCtrl,
-      _mPcsCtrl,
-      _mWasteCtrl,
-      _mRateCtrl,
-      _dcDesignCtrl,
-      _dcPannoCtrl,
-      _dcWspCtrl,
-      _dcTopFabCtrl,
-      _dcBotFabCtrl,
-      _dcDupFabCtrl,
-      _dcColorsCtrl,
-      for (final r in _dcRows) ...[r.bAvg, r.bRate, r.sAvg, r.sRate],
-    ]) {
-      c.dispose();
+  Future<void> _pickPhoto() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Design Image', extensions: ['png', 'jpg', 'jpeg', 'webp']),
+      ],
+    );
+    if (file == null) return;
+    final base = await AppDatabase.instance.getAppStorageDir();
+    final dir = Directory(p.join(base.path, 'costing_photos'));
+    if (!await dir.exists()) await dir.create(recursive: true);
+    final safeName = '${DateTime.now().millisecondsSinceEpoch}_${p.basename(file.path)}';
+    final copied = await File(file.path).copy(p.join(dir.path, safeName));
+    if (mounted) setState(() => _photoPath = copied.path);
+  }
+
+  Future<void> _pickDate() async {
+    final initial = DateTime.tryParse(_dateCtrl.text.trim()) ?? DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+    );
+    if (picked != null && mounted) {
+      setState(() => _dateCtrl.text = AppDateUtils.toIsoDate(picked));
     }
-    super.dispose();
   }
 
-  double _posDouble(TextEditingController c) {
-    final v = double.tryParse(c.text.trim()) ?? 0;
-    return v < 0 ? 0 : v;
-  }
-
-  int _posInt(TextEditingController c) {
-    final v = (double.tryParse(c.text.trim()) ?? 0).round();
-    return v < 0 ? 0 : v;
-  }
-
-  Future<void> _copyText(String label, String text) async {
-    await Clipboard.setData(ClipboardData(text: text));
-    if (mounted) AppSnackbar.success(context, '$label copied to clipboard!');
-  }
-
-  Future<void> _openGstInvoiceDialog({
-    required int qty,
-    required double rateExclGst,
-    required double gstPercent,
-  }) async {
-    final invNoCtrl = TextEditingController(text: 'INV-${DateTime.now().millisecondsSinceEpoch % 10000}');
-    final buyerCtrl = TextEditingController();
-    final buyerGstinCtrl = TextEditingController();
-    final sellerGstinCtrl = TextEditingController();
-    final itemCtrl = TextEditingController(text: 'Embroidered Suit / Kurti Batch');
-    final hsnCtrl = TextEditingController(text: '6204');
-    bool igst = false;
-
+  Future<void> _importCostingExcel() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Costing Excel', extensions: ['xlsx']),
+      ],
+    );
+    if (file == null) return;
     try {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setD) => AlertDialog(
-            title: const Text('Generate GST Tax Invoice PDF'),
-            content: SizedBox(
-              width: 440,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AppTextField(label: 'Invoice No. *', controller: invNoCtrl),
-                    const SizedBox(height: 10),
-                    AppTextField(label: 'Buyer / Party Name *', controller: buyerCtrl),
-                    const SizedBox(height: 10),
-                    Row(children: [
-                      Expanded(child: AppTextField(label: 'Buyer GSTIN (opt)', controller: buyerGstinCtrl)),
-                      const SizedBox(width: 8),
-                      Expanded(child: AppTextField(label: 'Your GSTIN (opt)', controller: sellerGstinCtrl)),
-                    ]),
-                    const SizedBox(height: 10),
-                    Row(children: [
-                      Expanded(flex: 2, child: AppTextField(label: 'Item Description', controller: itemCtrl)),
-                      const SizedBox(width: 8),
-                      Expanded(child: AppTextField(label: 'HSN Code', controller: hsnCtrl)),
-                    ]),
-                    const SizedBox(height: 8),
-                    CheckboxListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text('Interstate IGST (${gstPercent.toStringAsFixed(1)}%) instead of CGST+SGST'),
-                      value: igst,
-                      onChanged: (v) => setD(() => igst = v ?? false),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-              FilledButton(
-                onPressed: () {
-                  if (buyerCtrl.text.trim().isEmpty) return;
-                  Navigator.of(ctx).pop(true);
-                },
-                child: const Text('Save Invoice PDF'),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (ok != true) return;
-      final saved = await PdfInvoiceService.instance.generateAndSaveInvoice(
-        invoiceNo: invNoCtrl.text.trim(),
-        invoiceDate: AppDateUtils.toIsoDate(DateTime.now()),
-        buyerName: buyerCtrl.text.trim(),
-        buyerGstin: buyerGstinCtrl.text.trim(),
-        sellerGstin: sellerGstinCtrl.text.trim(),
-        itemDescription: itemCtrl.text.trim().isEmpty ? 'Embroidered Garment' : itemCtrl.text.trim(),
-        hsnCode: hsnCtrl.text.trim().isEmpty ? '6204' : hsnCtrl.text.trim(),
-        qty: qty,
-        unitRate: rateExclGst,
-        gstPercent: gstPercent,
-        isInterstateIgst: igst,
-      );
-      if (saved != null && mounted) AppSnackbar.success(context, 'Saved GST Invoice: $saved');
-    } finally {
-      invNoCtrl.dispose();
-      buyerCtrl.dispose();
-      buyerGstinCtrl.dispose();
-      sellerGstinCtrl.dispose();
-      itemCtrl.dispose();
-      hsnCtrl.dispose();
+      final bytes = await File(file.path).readAsBytes();
+      final workbook = xl.Excel.decodeBytes(bytes);
+      final imported = <Map<String, dynamic>>[];
+      final today = AppDateUtils.toIsoDate(DateTime.now());
+
+      for (final sheet in workbook.tables.values) {
+        final rows = sheet.rows;
+        for (var r = 0; r < rows.length; r++) {
+          final row = rows[r];
+          String cell(int c) => (c >= 0 && c < row.length) ? (row[c]?.value?.toString().trim() ?? '') : '';
+          // Detect design header block where col E (4) has "Item" in next row (r+1)
+          if (r + 1 < rows.length && cell(5).toLowerCase().contains('avg') && cell(4).isNotEmpty) {
+            final designName = cell(4);
+            if (designName.toLowerCase() == 'buying' || designName.toLowerCase() == 'selling') continue;
+            final items = <Map<String, String>>[];
+            double bSum = 0;
+            double sSum = 0;
+            for (var k = 2; k <= 10 && r + k < rows.length; k++) {
+              final rr = rows[r + k];
+              String c2(int idx) => (idx < rr.length) ? (rr[idx]?.value?.toString().trim() ?? '') : '';
+              final lbl = c2(4).toLowerCase();
+              if (lbl.isEmpty || lbl == 'color') break;
+              final bA = double.tryParse(c2(5)) ?? 0;
+              final bR = double.tryParse(c2(6)) ?? 0;
+              final sA = double.tryParse(c2(10)) ?? bA;
+              final sR = double.tryParse(c2(11)) ?? bR;
+              bSum += bA * bR;
+              sSum += sA * sR;
+              items.add({
+                'bAvg': bA.toString(),
+                'bRate': bR.toString(),
+                'sAvg': sA.toString(),
+                'sRate': sR.toString(),
+              });
+            }
+            if (items.isNotEmpty) {
+              while (items.length < 9) {
+                items.add({'bAvg': '0', 'bRate': '0', 'sAvg': '0', 'sRate': '0'});
+              }
+              imported.add({
+                'design': designName,
+                'date': today,
+                'panno': '56',
+                'wsp': '700',
+                'topFab': '',
+                'botFab': '',
+                'dupFab': '',
+                'topLen': '',
+                'botLen': '',
+                'dupLen': '',
+                'colors': '',
+                'buyingTotal': bSum,
+                'sellingTotal': sSum,
+                'rows': items.take(9).toList(),
+              });
+            }
+          }
+        }
+      }
+
+      if (imported.isEmpty) {
+        if (mounted) AppSnackbar.warning(context, 'Excel mein koi design costing block nahi mila.');
+        return;
+      }
+      final merged = List<Map<String, dynamic>>.from(_savedDesigns);
+      for (final item in imported) {
+        merged.removeWhere((e) => '${e['design']}'.toLowerCase() == '${item['design']}'.toLowerCase());
+        merged.insert(0, item);
+      }
+      await _persistList(merged);
+      _applyMap(imported.first);
+      if (mounted) AppSnackbar.success(context, 'Imported ${imported.length} design(s) from Excel!');
+    } catch (e) {
+      if (mounted) AppSnackbar.error(context, 'Excel import failed: $e');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return DefaultTabController(
-      length: 5,
-      child: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: isDark
-                  ? Theme.of(context).colorScheme.surface
-                  : Theme.of(context).colorScheme.primary,
-              border: Border(
-                bottom: BorderSide(
-                  color: isDark
-                      ? Theme.of(context).colorScheme.outlineVariant
-                      : Colors.transparent,
-                ),
-              ),
-            ),
-            child: TabBar(
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              labelColor: Colors.white,
-              unselectedLabelColor:
-                  isDark ? const Color(0xFF94A3B8) : const Color(0xFFCBD5E1),
-              labelStyle: const TextStyle(fontWeight: FontWeight.w700),
-              unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500),
-              indicatorColor: isDark ? const Color(0xFF60A5FA) : Colors.white,
-              indicatorWeight: 3,
-              tabs: const [
-                Tab(icon: Icon(Icons.calculate_outlined, size: 18), text: 'Stitch & Rate'),
-                Tab(icon: Icon(Icons.swap_vert_outlined, size: 18), text: 'Reverse Rate'),
-                Tab(icon: Icon(Icons.currency_rupee_outlined, size: 18), text: 'Cost & GST'),
-                Tab(icon: Icon(Icons.straighten_outlined, size: 18), text: 'Fabric Meter'),
-                Tab(icon: Icon(Icons.design_services_outlined, size: 18), text: 'Design Costing'),
-              ],
-            ),
-          ),
-          Expanded(
-            child: TabBarView(
-              children: [
-                _buildStitchRateTab(),
-                _buildReverseRateTab(),
-                _buildCostGstTab(),
-                _buildFabricMeterTab(),
-                _buildDesignCostingTab(),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // --- 1. STITCH & RATE CALCULATOR ---
-  Widget _buildStitchRateTab() {
-    final totalStitch = _posInt(_stitchCtrl);
-    final rateRupees = _posDouble(_rateCtrl);
-    final ratePaise = MoneyUtils.rupeesToPaise(rateRupees);
-    final heads = _posInt(_headsCtrl);
-    final discPaise = MoneyUtils.rupeesToPaise(_posDouble(_discCtrl));
-    final rejPaise = MoneyUtils.rupeesToPaise(_posDouble(_rejCtrl));
-
-    final res = MoneyUtils.calculateProduction(
-      totalStitch: totalStitch,
-      ratePaise: ratePaise,
-      heads: heads,
-      discountPaise: discPaise,
-      rejectionPaise: rejPaise,
-    );
-    final unroundedTotal = (totalStitch / 1000.0) * rateRupees * heads;
-    final roundingDiff = unroundedTotal - MoneyUtils.paiseToRupees(res.finalAmountPaise);
-
-    final shareText = [
-      'OM MAVTAR — Stitch Rate Calculation',
-      'Total Stitch: $totalStitch',
-      'Final Stitch (÷1000): ${res.finalStitch.toStringAsFixed(2)}',
-      'Rate / 1000 Stitch: ₹${rateRupees.toStringAsFixed(2)}',
-      'Amount (1 Head): ${MoneyUtils.formatPaise(res.amountPerHeadPaise)}',
-      'Heads: $heads',
-      'Gross Amount: ${MoneyUtils.formatPaise(res.finalAmountPaise)}',
-      if (discPaise > 0) 'Discount: −${MoneyUtils.formatPaise(discPaise)}',
-      if (rejPaise > 0) 'Rejection: −${MoneyUtils.formatPaise(rejPaise)}',
-      'Net Payable: ${MoneyUtils.formatPaise(res.adjustedRevenuePaise)}',
-    ].join('\n');
-
-    return AppPageContainer(
-      title: 'Stitch & Rate Calculator',
-      subtitle: 'Exact Document v2.1 formula: (Total Stitch ÷ 1,000) × Rate × Heads',
-      actions: [
-        AppSecondaryButton(
-          label: 'Copy Breakdown',
-          icon: Icons.copy_outlined,
-          onPressed: () => _copyText('Stitch Calculation', shareText),
-        ),
-        AppSecondaryButton(
-          label: 'Reset',
-          icon: Icons.restart_alt,
-          onPressed: () => setState(() {
-            _stitchCtrl.text = '300000';
-            _rateCtrl.text = '1.25';
-            _headsCtrl.text = '12';
-            _discCtrl.text = '0';
-            _rejCtrl.text = '0';
-          }),
-        ),
-      ],
-      children: [
-        ResponsiveGrid(
-          minItemWidth: 200,
-          maxColumns: 4,
-          children: [
-            SummaryCard(
-              title: 'Final Stitch',
-              value: res.finalStitch.toStringAsFixed(2),
-              subtitle: '$totalStitch ÷ 1,000',
-              accentColor: AppColors.info,
-              icon: Icons.auto_awesome_outlined,
-            ),
-            SummaryCard(
-              title: 'Amount / Head',
-              value: MoneyUtils.formatPaise(res.amountPerHeadPaise),
-              subtitle: '${res.finalStitch.toStringAsFixed(2)} × ₹${rateRupees.toStringAsFixed(2)}',
-              accentColor: AppColors.warning,
-              icon: Icons.looks_one_outlined,
-            ),
-            SummaryCard(
-              title: 'Gross Amount',
-              value: MoneyUtils.formatPaise(res.finalAmountPaise),
-              subtitle: '$heads Heads × ${MoneyUtils.formatPaise(res.amountPerHeadPaise)}',
-              accentColor: AppColors.navyPrimary,
-              icon: Icons.calculate_outlined,
-            ),
-            SummaryCard(
-              title: 'Net Adjusted Amount',
-              value: MoneyUtils.formatPaise(res.adjustedRevenuePaise),
-              subtitle: (discPaise > 0 || rejPaise > 0)
-                  ? 'After Disc/Rej deductions'
-                  : 'No deductions applied',
-              accentColor: res.adjustedRevenuePaise >= 0 ? AppColors.profit : AppColors.loss,
-              icon: Icons.payments_outlined,
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        AppSectionCard(
-          title: 'Inputs (Negative values automatically treated as 0)',
-          icon: Icons.tune_outlined,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ResponsiveGrid(
-                minItemWidth: 190,
-                maxColumns: 3,
-                children: [
-                  AppTextField(
-                    label: 'Total Stitch',
-                    hint: 'e.g. 300000',
-                    controller: _stitchCtrl,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => setState(() {}),
-                  ),
-                  AppTextField(
-                    label: 'Rate (₹ per 1,000 Stitches)',
-                    hint: 'e.g. 1.25',
-                    controller: _rateCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                  AppTextField(
-                    label: 'Machine Heads',
-                    hint: 'e.g. 12',
-                    controller: _headsCtrl,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => setState(() {}),
-                  ),
-                  AppTextField(
-                    label: 'Discount (₹)',
-                    controller: _discCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                  AppTextField(
-                    label: 'Rejection Deduction (₹)',
-                    controller: _rejCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final preset in [12, 15, 18, 20, 24])
-                    ActionChip(
-                      label: Text('$preset Heads'),
-                      onPressed: () => setState(() => _headsCtrl.text = '$preset'),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        AppSectionCard(
-          title: 'Step-by-Step Formula Breakdown',
-          icon: Icons.functions_outlined,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AppStatRow(
-                label: '1. Final Stitch ($totalStitch ÷ 1,000)',
-                value: res.finalStitch.toStringAsFixed(3),
-              ),
-              AppStatRow(
-                label: '2. Per-Head Amount (rounded to nearest paisa)',
-                value: MoneyUtils.formatPaise(res.amountPerHeadPaise),
-              ),
-              AppStatRow(
-                label: '3. Gross Total ($heads Heads × ${MoneyUtils.formatPaise(res.amountPerHeadPaise)})',
-                value: MoneyUtils.formatPaise(res.finalAmountPaise),
-              ),
-              AppStatRow(
-                label: '4. Unrounded Exact Reference vs Rounded Diff',
-                value: '₹${unroundedTotal.toStringAsFixed(2)} (diff: ₹${roundingDiff.abs().toStringAsFixed(2)})',
-              ),
-              const Divider(),
-              AppStatRow(
-                label: '5. Final Net Payable',
-                value: MoneyUtils.formatPaise(res.adjustedRevenuePaise),
-                emphasize: true,
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  // --- 2. REVERSE RATE CALCULATOR ---
-  Widget _buildReverseRateTab() {
-    final targetAmt = _posDouble(_revTargetCtrl);
-    final stitch = _posInt(_revStitchCtrl);
-    final heads = _posInt(_revHeadsCtrl);
-    final finalStitch = stitch / 1000.0;
-    final denom = finalStitch * heads;
-    final reqRate = denom > 0 ? targetAmt / denom : 0.0;
-    final perHead = heads > 0 ? targetAmt / heads : 0.0;
-
-    final shareText = [
-      'OM MAVTAR — Reverse Rate Calculation',
-      'Target Total: ₹${targetAmt.toStringAsFixed(2)}',
-      'Total Stitch: $stitch (${finalStitch.toStringAsFixed(2)}k)',
-      'Heads: $heads',
-      'Required Rate / 1000 Stitch: ₹${reqRate.toStringAsFixed(2)}',
-      'Amount / Head: ₹${perHead.toStringAsFixed(2)}',
-    ].join('\n');
-
-    return AppPageContainer(
-      title: 'Reverse Rate Calculator',
-      subtitle: 'Target Amount se required Rate per 1,000 Stitches nikaalein',
-      actions: [
-        AppSecondaryButton(
-          label: 'Copy Result',
-          icon: Icons.copy_outlined,
-          onPressed: () => _copyText('Reverse Rate', shareText),
-        ),
-      ],
-      children: [
-        ResponsiveGrid(
-          minItemWidth: 200,
-          maxColumns: 3,
-          children: [
-            SummaryCard(
-              title: 'Required Rate / 1,000',
-              value: '₹${reqRate.toStringAsFixed(2)}',
-              subtitle: 'Exact: ₹${reqRate.toStringAsFixed(4)}',
-              accentColor: AppColors.profit,
-              icon: Icons.price_check_outlined,
-            ),
-            SummaryCard(
-              title: 'Amount / Head',
-              value: '₹${perHead.toStringAsFixed(2)}',
-              subtitle: '₹${targetAmt.toStringAsFixed(0)} ÷ $heads Heads',
-              accentColor: AppColors.info,
-              icon: Icons.looks_one_outlined,
-            ),
-            SummaryCard(
-              title: 'Final Stitch',
-              value: finalStitch.toStringAsFixed(2),
-              subtitle: '$stitch ÷ 1,000',
-              accentColor: AppColors.warning,
-              icon: Icons.auto_awesome_outlined,
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        AppSectionCard(
-          title: 'Target Inputs',
-          icon: Icons.tune_outlined,
-          child: ResponsiveGrid(
-            minItemWidth: 200,
-            maxColumns: 3,
-            children: [
-              AppTextField(
-                label: 'Target Total Amount (₹)',
-                controller: _revTargetCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Total Stitch',
-                controller: _revStitchCtrl,
-                keyboardType: TextInputType.number,
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Machine Heads',
-                controller: _revHeadsCtrl,
-                keyboardType: TextInputType.number,
-                onChanged: (_) => setState(() {}),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  // --- 3. PRODUCTION COST, PROFIT % & GST CALCULATOR ---
-  Widget _buildCostGstTab() {
-    final fabM = _posDouble(_fabMetCtrl);
-    final fabRate = _posDouble(_fabRateCtrl);
-    final fabCost = fabM * fabRate;
-    final emb = _posDouble(_embCostCtrl);
-    final silai = _posDouble(_silaiCostCtrl);
-    final labour = _posDouble(_labourCtrl);
-    final pack = _posDouble(_packCtrl);
-    final totalCostPerPc = fabCost + emb + silai + labour + pack;
-
-    final profitPct = _posDouble(_profitPctCtrl);
-    final profitPerPc = totalCostPerPc * (profitPct / 100.0);
-    final sellExclGst = totalCostPerPc + profitPerPc;
-
-    final gstPct = _posDouble(_gstPctCtrl);
-    final gstAmtPerPc = sellExclGst * (gstPct / 100.0);
-    final finalBillPerPc = sellExclGst + gstAmtPerPc;
-
-    final batchQty = _posInt(_batchQtyCtrl);
-    final batchCost = totalCostPerPc * batchQty;
-    final batchProfit = profitPerPc * batchQty;
-    final batchBill = finalBillPerPc * batchQty;
-
-    final shareText = [
-      'OM MAVTAR — Production Costing & Selling Rate',
-      'Fabric: $fabM m × ₹${fabRate.toStringAsFixed(0)} = ₹${fabCost.toStringAsFixed(2)}',
-      'EMB: ₹${emb.toStringAsFixed(2)} | Silai: ₹${silai.toStringAsFixed(2)}',
-      'Labour + Packing: ₹${(labour + pack).toStringAsFixed(2)}',
-      'Total Cost / pc: ₹${totalCostPerPc.toStringAsFixed(2)}',
-      'Profit (${profitPct.toStringAsFixed(1)}%): ₹${profitPerPc.toStringAsFixed(2)}',
-      'Selling Rate (Excl. GST): ₹${sellExclGst.toStringAsFixed(2)}',
-      'Final Bill (Incl. ${gstPct.toStringAsFixed(1)}% GST): ₹${finalBillPerPc.toStringAsFixed(2)}',
-      'Batch ($batchQty pcs): Cost ₹${batchCost.toStringAsFixed(0)} | Profit ₹${batchProfit.toStringAsFixed(0)}',
-    ].join('\n');
-
-    return AppPageContainer(
-      title: 'Production Cost, Profit & GST',
-      subtitle: 'Fabric + EMB + Silai + Labour + Packing → Selling Price & Batch P&L',
-      actions: [
-        AppSecondaryButton(
-          label: 'Copy Costing',
-          icon: Icons.copy_outlined,
-          onPressed: () => _copyText('Production Costing', shareText),
-        ),
-        AppPrimaryButton(
-          label: 'GST Invoice PDF',
-          icon: Icons.picture_as_pdf_outlined,
-          onPressed: () => _openGstInvoiceDialog(
-            qty: batchQty > 0 ? batchQty : 1,
-            rateExclGst: sellExclGst,
-            gstPercent: gstPct,
-          ),
-        ),
-      ],
-      children: [
-        ResponsiveGrid(
-          minItemWidth: 200,
-          maxColumns: 4,
-          children: [
-            SummaryCard(
-              title: 'Total Cost / Pc',
-              value: '₹${totalCostPerPc.toStringAsFixed(2)}',
-              subtitle: 'Fabric: ₹${fabCost.toStringAsFixed(0)}',
-              accentColor: AppColors.info,
-              icon: Icons.inventory_2_outlined,
-            ),
-            SummaryCard(
-              title: 'Selling (Excl. GST)',
-              value: '₹${sellExclGst.toStringAsFixed(2)}',
-              subtitle: '+₹${profitPerPc.toStringAsFixed(2)} profit (${profitPct.toStringAsFixed(0)}%)',
-              accentColor: AppColors.profit,
-              icon: Icons.sell_outlined,
-            ),
-            SummaryCard(
-              title: 'Final Bill (Incl. GST)',
-              value: '₹${finalBillPerPc.toStringAsFixed(2)}',
-              subtitle: 'GST ${gstPct.toStringAsFixed(1)}%: ₹${gstAmtPerPc.toStringAsFixed(2)}',
-              accentColor: AppColors.warning,
-              icon: Icons.receipt_long_outlined,
-            ),
-            SummaryCard(
-              title: 'Batch Profit ($batchQty pcs)',
-              value: '₹${batchProfit.toStringAsFixed(0)}',
-              subtitle: 'Bill: ₹${batchBill.toStringAsFixed(0)}',
-              accentColor: AppColors.profit,
-              icon: Icons.trending_up_outlined,
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        AppSectionCard(
-          title: 'Per-Piece Cost & Margin Inputs',
-          icon: Icons.tune_outlined,
-          child: ResponsiveGrid(
-            minItemWidth: 180,
-            maxColumns: 3,
-            children: [
-              AppTextField(
-                label: 'Fabric Meters / Pc',
-                controller: _fabMetCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Fabric Rate (₹/m)',
-                controller: _fabRateCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'EMB Job-Work (₹/pc)',
-                controller: _embCostCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Silai / Stitching (₹/pc)',
-                controller: _silaiCostCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Checking / Press / Labour (₹)',
-                controller: _labourCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Packing / Misc (₹)',
-                controller: _packCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Target Profit (%)',
-                controller: _profitPctCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'GST (%)',
-                controller: _gstPctCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Batch Qty (pcs)',
-                controller: _batchQtyCtrl,
-                keyboardType: TextInputType.number,
-                onChanged: (_) => setState(() {}),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  // --- 4. FABRIC & PRODUCTION METER CALCULATOR ---
-  Widget _buildFabricMeterTab() {
-    final perPc = _posDouble(_mFrontCtrl) +
-        _posDouble(_mBackCtrl) +
-        _posDouble(_mSleeveCtrl) +
-        _posDouble(_mBottomCtrl) +
-        _posDouble(_mDupCtrl) +
-        _posDouble(_mInnerCtrl);
-    final pcs = _posInt(_mPcsCtrl);
-    final wastePct = _posDouble(_mWasteCtrl);
-    final rate = _posDouble(_mRateCtrl);
-    final netM = perPc * pcs;
-    final totalWithWaste = netM * (1 + wastePct / 100.0);
-    final estCost = totalWithWaste * rate;
-
-    final shareText = [
-      'OM MAVTAR — Fabric Meter Requirement',
-      'Meters / Pc: ${perPc.toStringAsFixed(2)} m',
-      'Planned Pcs: $pcs',
-      'Net Fabric: ${netM.toStringAsFixed(2)} m',
-      'With ${wastePct.toStringAsFixed(1)}% Wastage: ${totalWithWaste.toStringAsFixed(2)} m',
-      'Est. Fabric Cost (@ ₹${rate.toStringAsFixed(0)}/m): ₹${estCost.toStringAsFixed(0)}',
-    ].join('\n');
-
-    return AppPageContainer(
-      title: 'Fabric & Meter Calculator',
-      subtitle: 'Front + Back + Sleeve + Bottom + Dupatta + Inner consumption with wastage',
-      actions: [
-        AppSecondaryButton(
-          label: 'Copy Requirement',
-          icon: Icons.copy_outlined,
-          onPressed: () => _copyText('Fabric Meter Calc', shareText),
-        ),
-      ],
-      children: [
-        ResponsiveGrid(
-          minItemWidth: 200,
-          maxColumns: 4,
-          children: [
-            SummaryCard(
-              title: 'Meters / Piece',
-              value: '${perPc.toStringAsFixed(2)} m',
-              subtitle: 'All 6 components',
-              accentColor: AppColors.info,
-              icon: Icons.straighten_outlined,
-            ),
-            SummaryCard(
-              title: 'Net Fabric',
-              value: '${netM.toStringAsFixed(2)} m',
-              subtitle: '$pcs pcs × ${perPc.toStringAsFixed(2)} m',
-              accentColor: AppColors.navyPrimary,
-              icon: Icons.layers_outlined,
-            ),
-            SummaryCard(
-              title: 'Total (+Wastage)',
-              value: '${totalWithWaste.toStringAsFixed(2)} m',
-              subtitle: 'Includes ${wastePct.toStringAsFixed(1)}% wastage',
-              accentColor: AppColors.warning,
-              icon: Icons.add_chart_outlined,
-            ),
-            SummaryCard(
-              title: 'Est. Fabric Cost',
-              value: '₹${estCost.toStringAsFixed(0)}',
-              subtitle: '@ ₹${rate.toStringAsFixed(0)}/m',
-              accentColor: AppColors.profit,
-              icon: Icons.currency_rupee_outlined,
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        AppSectionCard(
-          title: 'Component Consumption & Batch Size',
-          icon: Icons.tune_outlined,
-          child: ResponsiveGrid(
-            minItemWidth: 180,
-            maxColumns: 3,
-            children: [
-              AppTextField(
-                label: 'Front (m)',
-                controller: _mFrontCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Back (m)',
-                controller: _mBackCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Sleeve (m)',
-                controller: _mSleeveCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Bottom (m)',
-                controller: _mBottomCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Dupatta (m)',
-                controller: _mDupCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Inner (m)',
-                controller: _mInnerCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Planned Pcs',
-                controller: _mPcsCtrl,
-                keyboardType: TextInputType.number,
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Wastage (%)',
-                controller: _mWasteCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-              AppTextField(
-                label: 'Fabric Rate (₹/m)',
-                controller: _mRateCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildDesignCostingTab() {
     double buyingTotal = 0;
     double sellingTotal = 0;
-    for (final r in _dcRows) {
-      buyingTotal += _posDouble(r.bAvg) * _posDouble(r.bRate);
-      sellingTotal += _posDouble(r.sAvg) * _posDouble(r.sRate);
+    for (final r in _rows) {
+      buyingTotal += _val(r.bAvg) * _val(r.bRate);
+      sellingTotal += _val(r.sAvg) * _val(r.sRate);
     }
-    final wsp = _posDouble(_dcWspCtrl);
+    final wsp = _val(_wspCtrl);
     final profitBuy = wsp - buyingTotal;
     final marginBuyPct = buyingTotal > 0 ? (profitBuy / buyingTotal) * 100 : 0.0;
     final profitSell = wsp - sellingTotal;
 
-    const presets = <Map<String, dynamic>>[
-      {
-        'design': 'OM-10018 (Glass Roman)',
-        'panno': '56',
-        'wsp': '700',
-        'topFab': 'Glass Roman',
-        'botFab': 'Glass Roman',
-        'dupFab': 'Chanderi jacquard',
-        'colors': 'Pink, Yellow, Teal',
-        'rows': [
-          {'bAvg': '1.40', 'bRate': '58', 'sAvg': '1.50', 'sRate': '68'},
-          {'bAvg': '1.50', 'bRate': '58', 'sAvg': '1.50', 'sRate': '68'},
-          {'bAvg': '2.35', 'bRate': '28', 'sAvg': '2.25', 'sRate': '32.60'},
-          {'bAvg': '0', 'bRate': '0', 'sAvg': '0', 'sRate': '0'},
-          {'bAvg': '1.00', 'bRate': '14', 'sAvg': '1.00', 'sRate': '15.21'},
-          {'bAvg': '1.00', 'bRate': '165', 'sAvg': '1.00', 'sRate': '185'},
-          {'bAvg': '1.00', 'bRate': '130', 'sAvg': '1.00', 'sRate': '141.30'},
-          {'bAvg': '0.70', 'bRate': '21.50', 'sAvg': '0.70', 'sRate': '23.36'},
-          {'bAvg': '1.00', 'bRate': '60', 'sAvg': '1.00', 'sRate': '60'},
-        ],
-      },
-      {
-        'design': '121-A-B-C',
-        'panno': '56',
-        'wsp': '750',
-        'topFab': 'Roman',
-        'botFab': 'Roman',
-        'dupFab': 'Organza',
-        'colors': 'Multi',
-        'rows': [
-          {'bAvg': '1.75', 'bRate': '65', 'sAvg': '1.75', 'sRate': '65'},
-          {'bAvg': '1.20', 'bRate': '57', 'sAvg': '1.20', 'sRate': '57'},
-          {'bAvg': '1.00', 'bRate': '95', 'sAvg': '1.00', 'sRate': '95'},
-          {'bAvg': '0', 'bRate': '0', 'sAvg': '0', 'sRate': '0'},
-          {'bAvg': '1.00', 'bRate': '12', 'sAvg': '1.00', 'sRate': '12'},
-          {'bAvg': '1.00', 'bRate': '140', 'sAvg': '1.00', 'sRate': '140'},
-          {'bAvg': '1.00', 'bRate': '120', 'sAvg': '1.00', 'sRate': '120'},
-          {'bAvg': '2.00', 'bRate': '21', 'sAvg': '2.00', 'sRate': '21'},
-          {'bAvg': '1.00', 'bRate': '30', 'sAvg': '1.00', 'sRate': '30'},
-        ],
-      },
-      {
-        'design': 'Beads-02',
-        'panno': '56',
-        'wsp': '650',
-        'topFab': 'Roman',
-        'botFab': 'Roman',
-        'dupFab': 'Silk',
-        'colors': 'Yellow, Blue, Green, Grey',
-        'rows': [
-          {'bAvg': '1.45', 'bRate': '66', 'sAvg': '1.80', 'sRate': '60'},
-          {'bAvg': '1.20', 'bRate': '66', 'sAvg': '1.20', 'sRate': '60'},
-          {'bAvg': '1.00', 'bRate': '42', 'sAvg': '1.10', 'sRate': '60'},
-          {'bAvg': '0', 'bRate': '0', 'sAvg': '1.00', 'sRate': '40'},
-          {'bAvg': '1.00', 'bRate': '14', 'sAvg': '1.00', 'sRate': '0'},
-          {'bAvg': '1.00', 'bRate': '80', 'sAvg': '1.00', 'sRate': '95'},
-          {'bAvg': '1.00', 'bRate': '130', 'sAvg': '1.00', 'sRate': '130'},
-          {'bAvg': '1.42', 'bRate': '21', 'sAvg': '1.42', 'sRate': '21'},
-          {'bAvg': '1.00', 'bRate': '20', 'sAvg': '1.00', 'sRate': '20'},
-        ],
-      },
-    ];
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filteredSaved = q.isEmpty
+        ? _savedDesigns
+        : _savedDesigns.where((d) {
+            return '${d['design']} ${d['topFab']} ${d['colors']} ${d['date']}'.toLowerCase().contains(q);
+          }).toList();
 
     return AppPageContainer(
-      title: 'Mavtar Design-Wise Costing (Buying vs Selling)',
-      subtitle: 'AVG × Rate breakdown matching Mavtar Costing Sheet — save & compare designs',
-      maxWidth: 1400,
+      title: 'Mavtar Design-Wise Costing',
+      subtitle: 'Design Photo, Date, Buying vs Selling Rate Breakdown & Saved Costings',
+      maxWidth: 1450,
       actions: [
+        AppSecondaryButton(
+          label: 'Import Costing Excel',
+          icon: Icons.upload_file_outlined,
+          onPressed: _importCostingExcel,
+        ),
         AppSecondaryButton(
           label: 'Copy Summary',
           icon: Icons.copy_outlined,
-          onPressed: () => _copyText(
-            'Design Costing',
-            '${_dcDesignCtrl.text} | Buying: ₹${buyingTotal.toStringAsFixed(2)} | '
-            'Selling Cost: ₹${sellingTotal.toStringAsFixed(2)} | WSP: ₹${wsp.toStringAsFixed(0)} | '
-            'Margin: ₹${profitBuy.toStringAsFixed(2)} (${marginBuyPct.toStringAsFixed(1)}%)',
-          ),
+          onPressed: () async {
+            final txt =
+                '${_designCtrl.text} (${_dateCtrl.text}) | Buying: ₹${buyingTotal.toStringAsFixed(2)} | '
+                'Selling Cost: ₹${sellingTotal.toStringAsFixed(2)} | WSP: ₹${wsp.toStringAsFixed(0)} | '
+                'Margin: ₹${profitBuy.toStringAsFixed(2)} (${marginBuyPct.toStringAsFixed(1)}%)';
+            await Clipboard.setData(ClipboardData(text: txt));
+            if (mounted) AppSnackbar.success(context, 'Costing summary copied!');
+          },
         ),
         AppPrimaryButton(
           label: 'Save Design',
           icon: Icons.save_outlined,
-          onPressed: _saveCurrentCosting,
+          onPressed: _saveCurrentDesign,
         ),
       ],
       children: [
@@ -1043,7 +359,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
             SummaryCard(
               title: 'BUYING Total',
               value: '₹${buyingTotal.toStringAsFixed(2)}',
-              subtitle: _dcDesignCtrl.text,
+              subtitle: '${_designCtrl.text} • ${_dateCtrl.text}',
               accentColor: AppColors.profit,
               icon: Icons.shopping_cart_outlined,
             ),
@@ -1071,46 +387,77 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           ],
         ),
         const SizedBox(height: AppSpacing.md),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            const Text('Mavtar Presets:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
-            ...presets.map(
-              (p) => ActionChip(
-                label: Text('${p['design']}'),
-                onPressed: () => _applyCostingMap(p),
+        AppSectionCard(
+          title: 'Design Photo, Date & Fabric Details',
+          icon: Icons.design_services_outlined,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Column(
+                children: [
+                  Container(
+                    width: 130,
+                    height: 155,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Theme.of(context).dividerColor),
+                      color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                    ),
+                    child: (_photoPath != null && File(_photoPath!).existsSync())
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(9),
+                            child: Image.file(File(_photoPath!), fit: BoxFit.cover),
+                          )
+                        : const Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.image_outlined, size: 32),
+                                SizedBox(height: 6),
+                                Text('No Photo', style: TextStyle(fontSize: 11.5)),
+                              ],
+                            ),
+                          ),
+                  ),
+                  const SizedBox(height: 8),
+                  AppSecondaryButton(
+                    label: _photoPath == null ? 'Add Photo' : 'Change Photo',
+                    icon: Icons.add_photo_alternate_outlined,
+                    onPressed: _pickPhoto,
+                  ),
+                ],
               ),
-            ),
-            if (_savedCostings.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              const Text('Saved:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
-              ..._savedCostings.map(
-                (s) => ActionChip(
-                  avatar: const Icon(Icons.bookmark_outline, size: 15),
-                  label: Text('${s['design']}'),
-                  onPressed: () => _applyCostingMap(s),
+              const SizedBox(width: AppSpacing.lg),
+              Expanded(
+                child: ResponsiveGrid(
+                  minItemWidth: 165,
+                  maxColumns: 4,
+                  children: [
+                    AppTextField(label: 'Design No.', controller: _designCtrl, onChanged: (_) => setState(() {})),
+                    AppTextField(
+                      label: 'Costing Date',
+                      controller: _dateCtrl,
+                      readOnly: true,
+                      prefixIcon: Icons.calendar_today_outlined,
+                      onTap: _pickDate,
+                    ),
+                    AppTextField(label: 'Panno', controller: _pannoCtrl),
+                    AppTextField(
+                      label: 'WSP (₹)',
+                      controller: _wspCtrl,
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    AppTextField(label: 'Top Fabric', controller: _topFabCtrl),
+                    AppTextField(label: 'Bottom Fabric', controller: _botFabCtrl),
+                    AppTextField(label: 'Dupatta Fabric', controller: _dupFabCtrl),
+                    AppTextField(label: 'Colors', controller: _colorsCtrl),
+                    AppTextField(label: 'Top Length', controller: _topLenCtrl),
+                    AppTextField(label: 'Bottom Length', controller: _botLenCtrl),
+                    AppTextField(label: 'Dupatta Length', controller: _dupLenCtrl),
+                  ],
                 ),
               ),
-            ],
-          ],
-        ),
-        const SizedBox(height: AppSpacing.md),
-        AppSectionCard(
-          title: 'Design Details & Fabrics',
-          icon: Icons.info_outline,
-          child: ResponsiveGrid(
-            minItemWidth: 180,
-            maxColumns: 4,
-            children: [
-              AppTextField(label: 'Design No.', controller: _dcDesignCtrl, onChanged: (_) => setState(() {})),
-              AppTextField(label: 'Panno', controller: _dcPannoCtrl),
-              AppTextField(label: 'WSP (₹)', controller: _dcWspCtrl, keyboardType: TextInputType.number, onChanged: (_) => setState(() {})),
-              AppTextField(label: 'Colors', controller: _dcColorsCtrl),
-              AppTextField(label: 'Top Fabric', controller: _dcTopFabCtrl),
-              AppTextField(label: 'Bottom Fabric', controller: _dcBotFabCtrl),
-              AppTextField(label: 'Dupatta Fabric', controller: _dcDupFabCtrl),
             ],
           ),
         ),
@@ -1130,9 +477,9 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
               'Sell Rate',
               'Sell Total',
             ],
-            rows: _dcRows.map((r) {
-              final bt = _posDouble(r.bAvg) * _posDouble(r.bRate);
-              final st = _posDouble(r.sAvg) * _posDouble(r.sRate);
+            rows: _rows.map((r) {
+              final bt = _val(r.bAvg) * _val(r.bRate);
+              final st = _val(r.sAvg) * _val(r.sRate);
               return [
                 Text(r.label, style: const TextStyle(fontWeight: FontWeight.w600)),
                 SizedBox(
@@ -1175,6 +522,73 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                 Text('₹${st.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700)),
               ];
             }).toList(),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        AppSectionCard(
+          title: 'Saved Design Costings (${filteredSaved.length})',
+          icon: Icons.bookmark_outline,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 300,
+                child: AppTextField(
+                  controller: _searchCtrl,
+                  label: 'Search Saved Designs',
+                  hint: 'Design no, fabric, color, date...',
+                  prefixIcon: Icons.search,
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              if (filteredSaved.isEmpty)
+                const AppEmptyState(
+                  icon: Icons.design_services_outlined,
+                  title: 'No Saved Designs Yet',
+                  message: 'Upar "Save Design" ya "Import Costing Excel" par click karein.',
+                )
+              else
+                AppDataTable(
+                  columns: const ['Photo', 'Design', 'Date', 'Buying', 'Selling', 'WSP', 'Colors', 'Actions'],
+                  rows: filteredSaved.map((d) {
+                    final pp = d['photoPath'] as String?;
+                    final bt = (d['buyingTotal'] as num?)?.toDouble() ?? 0;
+                    final st = (d['sellingTotal'] as num?)?.toDouble() ?? 0;
+                    return [
+                      (pp != null && File(pp).existsSync())
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: Image.file(File(pp), width: 32, height: 32, fit: BoxFit.cover),
+                            )
+                          : const Icon(Icons.image_not_supported_outlined, size: 20),
+                      Text('${d['design'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text('${d['date'] ?? '—'}'),
+                      Text('₹${bt.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                      Text('₹${st.toStringAsFixed(2)}'),
+                      Text('₹${d['wsp'] ?? '0'}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text('${d['colors'] ?? '—'}'),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AppSecondaryButton(
+                            label: 'Load',
+                            onPressed: () => _applyMap(d),
+                          ),
+                          IconButton(
+                            tooltip: 'Delete',
+                            icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.loss),
+                            onPressed: () async {
+                              final next = _savedDesigns.where((x) => x['design'] != d['design']).toList();
+                              await _persistList(next);
+                            },
+                          ),
+                        ],
+                      ),
+                    ];
+                  }).toList(),
+                ),
+            ],
           ),
         ),
       ],
