@@ -620,12 +620,41 @@ class _DesignCostingDetailScreenState extends State<DesignCostingDetailScreen> {
             label: 'Copy Summary',
             icon: Icons.copy_outlined,
             onPressed: () async {
-              final txt =
-                  '${_designCtrl.text} (${_dateCtrl.text}) | Buying: ₹${buyingTotal.toStringAsFixed(2)} | '
-                  'Selling: ₹${sellingTotal.toStringAsFixed(2)} | WSP: ₹${wsp.toStringAsFixed(0)} | '
-                  'Margin: ₹${profitBuy.toStringAsFixed(2)} (${marginPct.toStringAsFixed(1)}%)';
-              await Clipboard.setData(ClipboardData(text: txt));
-              if (context.mounted) AppSnackbar.success(context, 'Copied to clipboard!');
+              final sb = StringBuffer()
+                ..writeln('*OM MAVTAR — DESIGN COSTING*')
+                ..writeln('Design: *${_designCtrl.text.trim()}*  |  Date: ${_dateCtrl.text.trim()}')
+                ..writeln('Panno: ${_pannoCtrl.text.trim()}  |  WSP: *₹${wsp.toStringAsFixed(0)}*');
+              if (_topFabCtrl.text.trim().isNotEmpty || _topLenCtrl.text.trim().isNotEmpty) {
+                sb.writeln('Top: ${_topFabCtrl.text.trim()} (Len: ${_topLenCtrl.text.trim()})');
+              }
+              if (_botFabCtrl.text.trim().isNotEmpty || _botLenCtrl.text.trim().isNotEmpty) {
+                sb.writeln('Bottom: ${_botFabCtrl.text.trim()} (Len: ${_botLenCtrl.text.trim()})');
+              }
+              if (_dupFabCtrl.text.trim().isNotEmpty || _dupLenCtrl.text.trim().isNotEmpty) {
+                sb.writeln('Dupatta: ${_dupFabCtrl.text.trim()} (Len: ${_dupLenCtrl.text.trim()})');
+              }
+              if (_colorsCtrl.text.trim().isNotEmpty) {
+                sb.writeln('Colors: ${_colorsCtrl.text.trim()}');
+              }
+              sb.writeln('\n*BUYING COSTING:*');
+              for (final r in _rows) {
+                final ba = _val(r.bAvg);
+                final br = _val(r.bRate);
+                final bt = ba * br;
+                sb.writeln('• ${r.label.text.trim()}: ${ba.toStringAsFixed(2)} × ₹${br.toStringAsFixed(2)} = *₹${bt.toStringAsFixed(2)}*');
+              }
+              sb.writeln('*BUYING TOTAL: ₹${buyingTotal.toStringAsFixed(2)}*');
+              sb.writeln('\n*SELLING COSTING:*');
+              for (final r in _rows) {
+                final sa = _val(r.sAvg);
+                final sr = _val(r.sRate);
+                final st = sa * sr;
+                sb.writeln('• ${r.label.text.trim()}: ${sa.toStringAsFixed(2)} × ₹${sr.toStringAsFixed(2)} = *₹${st.toStringAsFixed(2)}*');
+              }
+              sb.writeln('*SELLING TOTAL: ₹${sellingTotal.toStringAsFixed(2)}*');
+              sb.writeln('\n*Net Margin (vs Buying): ₹${profitBuy.toStringAsFixed(2)} (${marginPct.toStringAsFixed(1)}%)*');
+              await Clipboard.setData(ClipboardData(text: sb.toString().trim()));
+              if (context.mounted) AppSnackbar.success(context, 'Full Design Costing copied!');
             },
           ),
           AppPrimaryButton(
