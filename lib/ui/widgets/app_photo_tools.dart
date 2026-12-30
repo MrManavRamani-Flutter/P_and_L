@@ -45,11 +45,17 @@ class _AppPhotoPreviewScreenState extends State<AppPhotoPreviewScreen> {
     super.dispose();
   }
 
-  void _setZoom(double nextScale) {
-    final clamped = nextScale.clamp(0.5, 6.0);
+  void _setZoom(double nextScale, Size viewport) {
+    final clamped = nextScale.clamp(0.5, 8.0);
+    final cx = viewport.width / 2;
+    final cy = viewport.height / 2;
     setState(() {
       _scale = clamped;
-      _transformCtrl.value = Matrix4.identity()..scaleByDouble(clamped, clamped, clamped, 1.0);
+      _transformCtrl.value = Matrix4.translationValues(
+        cx * (1 - clamped),
+        cy * (1 - clamped),
+        0,
+      )..scaleByDouble(clamped, clamped, clamped, 1.0);
     });
   }
 
@@ -63,6 +69,7 @@ class _AppPhotoPreviewScreenState extends State<AppPhotoPreviewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final viewport = MediaQuery.sizeOf(context);
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -73,7 +80,7 @@ class _AppPhotoPreviewScreenState extends State<AppPhotoPreviewScreen> {
           IconButton(
             tooltip: 'Zoom Out',
             icon: const Icon(Icons.zoom_out),
-            onPressed: () => _setZoom(_scale - 0.5),
+            onPressed: () => _setZoom(_scale - 0.5, viewport),
           ),
           Center(
             child: Text(
@@ -84,7 +91,7 @@ class _AppPhotoPreviewScreenState extends State<AppPhotoPreviewScreen> {
           IconButton(
             tooltip: 'Zoom In',
             icon: const Icon(Icons.zoom_in),
-            onPressed: () => _setZoom(_scale + 0.5),
+            onPressed: () => _setZoom(_scale + 0.5, viewport),
           ),
           IconButton(
             tooltip: 'Rotate Left 90°',
@@ -103,22 +110,26 @@ class _AppPhotoPreviewScreenState extends State<AppPhotoPreviewScreen> {
           ),
         ],
       ),
-      body: Center(
+      body: SizedBox.expand(
         child: InteractiveViewer(
           transformationController: _transformCtrl,
           minScale: 0.5,
-          maxScale: 6.0,
-          boundaryMargin: const EdgeInsets.all(200),
+          maxScale: 8.0,
+          boundaryMargin: const EdgeInsets.all(double.infinity),
           onInteractionEnd: (_) {
             setState(() {
               _scale = _transformCtrl.value.getMaxScaleOnAxis();
             });
           },
-          child: RotatedBox(
-            quarterTurns: _quarterTurns,
-            child: Image.file(
-              File(widget.imagePath),
-              fit: BoxFit.contain,
+          child: SizedBox.expand(
+            child: Center(
+              child: RotatedBox(
+                quarterTurns: _quarterTurns,
+                child: Image.file(
+                  File(widget.imagePath),
+                  fit: BoxFit.contain,
+                ),
+              ),
             ),
           ),
         ),
@@ -430,3 +441,4 @@ class _CropOverlayPainter extends CustomPainter {
   bool shouldRepaint(covariant _CropOverlayPainter old) =>
       old.left != left || old.top != top || old.right != right || old.bottom != bottom;
 }
+
