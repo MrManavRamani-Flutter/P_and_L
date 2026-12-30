@@ -127,6 +127,7 @@ class MergeEngine {
       ['audit_logs', 'audit_uuid', 'created_at'],
       ['production_manager_docs', 'doc_key', 'updated_at'],
       ['checking_press_items', 'item_uuid', 'updated_at'],
+      ['party_ledger_entries', 'ledger_uuid', 'updated_at'],
     ];
 
     try {

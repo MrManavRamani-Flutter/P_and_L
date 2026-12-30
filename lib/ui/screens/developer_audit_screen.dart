@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/config/app_config.dart';
 import '../../core/config/google_drive_config.dart';
+import '../../core/constants/db_constants.dart';
 import '../../core/theme/theme.dart';
+import '../../core/utils/app_error_handler.dart';
 import '../../core/utils/device_info_utils.dart';
 import '../../core/utils/money_utils.dart';
 import '../../services/backup/merge_engine.dart';
@@ -1031,6 +1034,55 @@ class _DeveloperAuditScreenState extends State<DeveloperAuditScreen> {
                       ),
                     ))
                 .toList(),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        AppSectionCard(
+          title: 'System Health & Error Diagnostics',
+          subtitle: 'App v${AppConfig.appVersion} • DB Schema v${DbConstants.dbVersion}',
+          icon: Icons.health_and_safety_outlined,
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              AppSecondaryButton(
+                label: 'View Error Logs',
+                icon: Icons.article_outlined,
+                onPressed: () async {
+                  final logs = await AppErrorHandler.readRecentLogs();
+                  if (!mounted) return;
+                  await showDialog<void>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('System Error Logs (Last 40 lines)'),
+                      content: SizedBox(
+                        width: 620,
+                        child: SingleChildScrollView(
+                          child: SelectableText(
+                            logs,
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+                          ),
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () async {
+                            await AppErrorHandler.clearLogs();
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                            if (mounted) AppSnackbar.success(context, 'Error logs cleared!');
+                          },
+                          child: const Text('Clear Logs'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          child: const Text('Close'),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
           ),
         ),
       ],

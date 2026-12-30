@@ -95,6 +95,22 @@ class DatabaseMigrations {
       is_deleted INTEGER NOT NULL DEFAULT 0
     );
     ''',
+    '''
+    CREATE TABLE IF NOT EXISTS party_ledger_entries (
+      ledger_uuid TEXT PRIMARY KEY,
+      entry_date TEXT NOT NULL,
+      party_name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      bill_paise INTEGER NOT NULL DEFAULT 0,
+      paid_paise INTEGER NOT NULL DEFAULT 0,
+      payment_mode TEXT NOT NULL DEFAULT 'Cash',
+      notes TEXT NOT NULL DEFAULT '',
+      device_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      is_deleted INTEGER NOT NULL DEFAULT 0
+    );
+    ''',
   ];
 
   /// Ensures `schema_meta` + all baseline Version 1 tables & columns exist safely.

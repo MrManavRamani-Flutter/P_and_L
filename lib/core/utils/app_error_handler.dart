@@ -75,4 +75,29 @@ class AppErrorHandler {
       // Never throw from an error logger.
     }
   }
+
+  /// Reads the most recent diagnostic lines from `EmbroideryPro/error_logs.txt`.
+  static Future<String> readRecentLogs({int maxLines = 40}) async {
+    try {
+      final base = await getApplicationSupportDirectory();
+      final file = File(p.join(base.path, 'EmbroideryPro', 'error_logs.txt'));
+      if (!await file.exists()) return 'No runtime errors recorded. System healthy!';
+      final lines = await file.readAsLines();
+      if (lines.isEmpty) return 'No runtime errors recorded. System healthy!';
+      final tail = lines.length > maxLines ? lines.sublist(lines.length - maxLines) : lines;
+      return tail.join('\n');
+    } catch (e) {
+      return 'Unable to read error logs: $e';
+    }
+  }
+
+  /// Clears `EmbroideryPro/error_logs.txt`.
+  static Future<void> clearLogs() async {
+    try {
+      final base = await getApplicationSupportDirectory();
+      final file = File(p.join(base.path, 'EmbroideryPro', 'error_logs.txt'));
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+  }
 }
+

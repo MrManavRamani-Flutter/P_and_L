@@ -11,6 +11,7 @@ import '../../services/export/pdf_challan_service.dart';
 import '../../services/production/production_manager_service.dart';
 import '../widgets/widgets.dart';
 import 'checking_press_tab.dart';
+import 'party_khata_tab.dart';
 
 /// Fully upgraded **Production Manager** module (100% compatible with
 /// `Production Manager.html` `pm2` JSON schema & Google Drive backup/merge).
@@ -1174,7 +1175,7 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
     }).toList();
 
     return DefaultTabController(
-      length: 6,
+      length: 7,
       child: Column(
         children: [
           Container(
@@ -1208,6 +1209,7 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                 Tab(icon: const Icon(Icons.design_services_outlined, size: 18), text: 'Planning (${plans.length})'),
                 Tab(icon: const Icon(Icons.work_outline, size: 18), text: 'Job Work (${openJobEntries.length})'),
                 const Tab(icon: Icon(Icons.fact_check_outlined, size: 18), text: 'Checking / Press'),
+                const Tab(icon: Icon(Icons.account_balance_wallet_outlined, size: 18), text: 'Karigar Khata'),
                 Tab(icon: const Icon(Icons.assignment_return_outlined, size: 18), text: 'Return / Damage (${damages.length})'),
               ],
             ),
@@ -1664,7 +1666,10 @@ class _ProductionManagerScreenState extends State<ProductionManagerScreen> {
                 // 5. CHECKING & IN PRESS
                 const CheckingPressTab(),
 
-                // 6. FABRIC RETURN / DAMAGED
+                // 6. KARIGAR / PARTY KHATA
+                const PartyKhataTab(),
+
+                // 7. FABRIC RETURN / DAMAGED
                 AppPageContainer(
                   title: 'Fabric Return & Damaged Log',
                   subtitle: 'Party-wise damaged fabric, Pending / Settled tracking & Edit/Delete',

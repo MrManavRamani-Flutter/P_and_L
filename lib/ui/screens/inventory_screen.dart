@@ -7,6 +7,7 @@ import '../../data/models/models.dart';
 import '../../data/repositories/stock_repository.dart';
 import '../widgets/widgets.dart';
 import 'sku_ledger_screen.dart';
+import 'stock_analytics_screen.dart';
 
 enum _StockFilter { all, outOfStock, lowStock, requirement, silaiPending, embPending }
 
@@ -440,6 +441,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
       maxWidth: 1600,
       onRefresh: _load,
       actions: [
+        AppSecondaryButton(
+          label: 'Analytics & Reorder',
+          icon: Icons.insights_outlined,
+          onPressed: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => StockAnalyticsScreen(rows: _rows),
+              ),
+            );
+          },
+        ),
         AppPrimaryButton(
           label: 'Add SKU',
           icon: Icons.add,
