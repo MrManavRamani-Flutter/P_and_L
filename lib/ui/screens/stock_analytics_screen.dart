@@ -8,7 +8,8 @@ import '../../data/repositories/stock_repository.dart';
 import '../../services/export/pdf_challan_service.dart';
 import '../widgets/widgets.dart';
 
-/// Portal Channel Breakdown + Size Ratio (`S/M/L/XL/XXL`) +
+/// Portal Channel Breakdown (with branded icons & visual share bars) +
+/// Size Ratio (`S/M/L/XL/XXL`) + Top-10 Designs +
 /// Smart Auto-Reorder PO Generator (`Lead Days × Avg Sale/Day` shortages).
 class StockAnalyticsScreen extends StatefulWidget {
   final List<InventorySummaryRow> rows;
@@ -42,10 +43,16 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
       'WHERE is_deleted = 0 GROUP BY sku_code ORDER BY total DESC',
     );
 
-    final chList = chRows
-        .map((r) => MapEntry('${r['channel'] ?? 'Offline'}', (r['total'] as num?)?.toInt() ?? 0))
-        .where((e) => e.value > 0)
-        .toList();
+    // Merge case-variants like "aumira.in" & "Aumira.in" cleanly
+    final chMerged = <String, int>{};
+    for (final r in chRows) {
+      final raw = '${r['channel'] ?? 'Offline'}'.trim();
+      final qty = (r['total'] as num?)?.toInt() ?? 0;
+      if (qty <= 0) continue;
+      final label = _prettyChannelName(raw);
+      chMerged[label] = (chMerged[label] ?? 0) + qty;
+    }
+    final chList = chMerged.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
 
     final designMap = <String, int>{};
     final sizeMap = <String, int>{};
@@ -70,6 +77,36 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
       _sizeBreakdown = sizesSorted;
       _loading = false;
     });
+  }
+
+  static String _prettyChannelName(String raw) {
+    final l = raw.trim().toLowerCase();
+    if (l.contains('amazon')) return 'Amazon';
+    if (l.contains('flipkart')) return 'Flipkart';
+    if (l.contains('meesho')) return 'Meesho';
+    if (l.contains('myntra')) return 'Myntra';
+    if (l.contains('ajio')) return 'Ajio';
+    if (l.contains('coco')) return 'Coco Blue';
+    if (l.contains('ommavtar')) return 'Ommavtar.com';
+    if (l.contains('aumira')) return 'Aumira.in';
+    if (l.contains('offline')) return 'Offline';
+    if (l.contains('extra')) return 'Extra';
+    return raw.isEmpty ? 'Offline' : raw;
+  }
+
+  static ({IconData icon, Color color}) _channelStyle(String name) {
+    final l = name.toLowerCase();
+    if (l.contains('amazon')) return (icon: Icons.shopping_cart_outlined, color: const Color(0xFFF59E0B));
+    if (l.contains('flipkart')) return (icon: Icons.local_mall_outlined, color: const Color(0xFF3B82F6));
+    if (l.contains('meesho')) return (icon: Icons.storefront_outlined, color: const Color(0xFFEC4899));
+    if (l.contains('myntra')) return (icon: Icons.checkroom_outlined, color: const Color(0xFFF43F5E));
+    if (l.contains('ajio')) return (icon: Icons.style_outlined, color: const Color(0xFF14B8A6));
+    if (l.contains('coco')) return (icon: Icons.shopping_bag_outlined, color: const Color(0xFF06B6D4));
+    if (l.contains('ommavtar') || l.contains('aumira')) {
+      return (icon: Icons.language_outlined, color: const Color(0xFF8B5CF6));
+    }
+    if (l.contains('offline')) return (icon: Icons.store_outlined, color: AppColors.profit);
+    return (icon: Icons.sell_outlined, color: AppColors.info);
   }
 
   @override
@@ -161,14 +198,56 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
                   maxColumns: 3,
                   children: [
                     AppSectionCard(
-                      title: 'Channel-Wise Sales',
+                      title: 'Channel-Wise Portal Sales',
                       icon: Icons.storefront_outlined,
                       child: _channelSales.isEmpty
                           ? const Text('No portal sales recorded yet.')
                           : Column(
                               children: _channelSales.map((e) {
-                                final pct = totalSold > 0 ? (e.value * 100 / totalSold).toStringAsFixed(1) : '0';
-                                return AppStatRow(label: e.key, value: '${e.value} pcs ($pct%)');
+                                final style = _channelStyle(e.key);
+                                final ratio = totalSold > 0 ? (e.value / totalSold).clamp(0.0, 1.0) : 0.0;
+                                final pct = (ratio * 100).toStringAsFixed(1);
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.all(6),
+                                            decoration: BoxDecoration(
+                                              color: style.color.withValues(alpha: 0.16),
+                                              borderRadius: BorderRadius.circular(8),
+                                            ),
+                                            child: Icon(style.icon, size: 16, color: style.color),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              e.key,
+                                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                                            ),
+                                          ),
+                                          Text(
+                                            '${e.value} pcs ($pct%)',
+                                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: LinearProgressIndicator(
+                                          value: ratio,
+                                          minHeight: 7,
+                                          backgroundColor: style.color.withValues(alpha: 0.12),
+                                          valueColor: AlwaysStoppedAnimation<Color>(style.color),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
                               }).toList(),
                             ),
                     ),
@@ -179,8 +258,52 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
                           ? const Text('No size sales data yet.')
                           : Column(
                               children: _sizeBreakdown.take(8).map((e) {
-                                final pct = totalSold > 0 ? (e.value * 100 / totalSold).toStringAsFixed(1) : '0';
-                                return AppStatRow(label: 'Size ${e.key}', value: '${e.value} pcs ($pct%)');
+                                final ratio = totalSold > 0 ? (e.value / totalSold).clamp(0.0, 1.0) : 0.0;
+                                final pct = (ratio * 100).toStringAsFixed(1);
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.info.withValues(alpha: 0.16),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              e.key,
+                                              style: const TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppColors.info,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: ClipRRect(
+                                              borderRadius: BorderRadius.circular(4),
+                                              child: LinearProgressIndicator(
+                                                value: ratio,
+                                                minHeight: 7,
+                                                backgroundColor: AppColors.info.withValues(alpha: 0.12),
+                                                valueColor: const AlwaysStoppedAnimation<Color>(AppColors.info),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            '${e.value} ($pct%)',
+                                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                );
                               }).toList(),
                             ),
                     ),
@@ -190,9 +313,47 @@ class _StockAnalyticsScreenState extends State<StockAnalyticsScreen> {
                       child: _topDesigns.isEmpty
                           ? const Text('No sales data yet.')
                           : Column(
-                              children: _topDesigns
-                                  .map((e) => AppStatRow(label: e.key, value: '${e.value} pcs'))
-                                  .toList(),
+                              children: _topDesigns.asMap().entries.map((entry) {
+                                final rank = entry.key + 1;
+                                final e = entry.value;
+                                final badgeColor = rank == 1
+                                    ? const Color(0xFFF59E0B)
+                                    : rank == 2
+                                        ? const Color(0xFF94A3B8)
+                                        : rank == 3
+                                            ? const Color(0xFFD97706)
+                                            : AppColors.info;
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Row(
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 11,
+                                        backgroundColor: badgeColor.withValues(alpha: 0.18),
+                                        child: Text(
+                                          '$rank',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: badgeColor,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          e.key,
+                                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+                                        ),
+                                      ),
+                                      AppStatusBadge(
+                                        label: '${e.value} pcs',
+                                        tone: rank <= 3 ? AppStatusTone.success : AppStatusTone.info,
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }).toList(),
                             ),
                     ),
                   ],
